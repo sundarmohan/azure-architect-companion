@@ -18,6 +18,17 @@ import "./styles/app.css";
 import "./styles/platform.css";
 import "./styles/account.css";
 import "./styles/observability.css";
+import "./styles/theme.css";
+
+const NAV_SECTIONS = [
+  ["Priorities", [["overview", "Overview"]]],
+  ["Design and Azure", [["architecture", "Architecture Studio"], ["inventory", "Azure Inventory"], ["azure", "Azure Connection"]]],
+  ["Operate and protect", [
+    ["monitoring", "Monitoring"], ["network", "Network"], ["security", "Security"], ["compliance", "Compliance"],
+    ["assessments", "Assessments"], ["cost", "Cost"], ["devsecops", "DevSecOps"], ["backup", "Backup"],
+  ]],
+  ["Evidence and reporting", [["reports", "Reports"]]],
+];
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -27,6 +38,7 @@ export default function App() {
   const [signingOut, setSigningOut] = useState(false);
   const [notice, setNotice] = useState("");
   const [build, setBuild] = useState(null);
+  const [navOpen, setNavOpen] = useState(false);
   const currentClient = useRef("");
   const sessionVersion = useRef(0);
 
@@ -78,6 +90,11 @@ export default function App() {
     getBuildInfo().then(setBuild).catch(() => setBuild({ version: "unknown", build: {} }));
   }, []);
 
+  function openWorkspace(id) {
+    setWorkspace(id);
+    setNavOpen(false);
+  }
+
   async function signOut() {
     setSigningOut(true);
     setNotice("");
@@ -103,30 +120,23 @@ export default function App() {
   return (
     <div className="app-shell">
       <aside className="app-nav">
-        <div className="brand">MONITORAI PLATFORM</div>
-        <nav className="nav-list" aria-label="Workspace navigation">
-          {activeClient && <>
-            <span className="nav-section">Priorities</span>
-            <button className={`nav-item ${workspace === "overview" ? "active" : ""}`} onClick={() => setWorkspace("overview")}>Overview</button>
-            <span className="nav-section">Design and Azure</span>
-            <button className={`nav-item ${workspace === "architecture" ? "active" : ""}`} onClick={() => setWorkspace("architecture")}>Architecture Studio</button>
-            <button className={`nav-item ${workspace === "inventory" ? "active" : ""}`} onClick={() => setWorkspace("inventory")}>Azure Inventory</button>
-            <button className={`nav-item ${workspace === "azure" ? "active" : ""}`} onClick={() => setWorkspace("azure")}>Azure Connection</button>
-            <span className="nav-section">Operate and protect</span>
-            <button className={`nav-item ${workspace === "monitoring" ? "active" : ""}`} onClick={() => setWorkspace("monitoring")}>Monitoring</button>
-            <button className={`nav-item ${workspace === "network" ? "active" : ""}`} onClick={() => setWorkspace("network")}>Network</button>
-            <button className={`nav-item ${workspace === "security" ? "active" : ""}`} onClick={() => setWorkspace("security")}>Security</button>
-            <button className={`nav-item ${workspace === "compliance" ? "active" : ""}`} onClick={() => setWorkspace("compliance")}>Compliance</button>
-            <button className={`nav-item ${workspace === "assessments" ? "active" : ""}`} onClick={() => setWorkspace("assessments")}>Assessments</button>
-            <button className={`nav-item ${workspace === "cost" ? "active" : ""}`} onClick={() => setWorkspace("cost")}>Cost</button>
-            <button className={`nav-item ${workspace === "devsecops" ? "active" : ""}`} onClick={() => setWorkspace("devsecops")}>DevSecOps</button>
-            <button className={`nav-item ${workspace === "backup" ? "active" : ""}`} onClick={() => setWorkspace("backup")}>Backup</button>
-            <span className="nav-section">Evidence and reporting</span>
-            <button className={`nav-item ${workspace === "reports" ? "active" : ""}`} onClick={() => setWorkspace("reports")}>Reports</button>
-          </>}
-          <button className={`nav-item ${workspace === "account" ? "active" : ""}`} onClick={() => setWorkspace("account")}>Account</button>
+        <div className="nav-top">
+          <div className="brand">MonitorAI</div>
+          <button type="button" className="nav-toggle" aria-expanded={navOpen} aria-controls="workspace-navigation"
+            onClick={() => setNavOpen((open) => !open)}>{navOpen ? "Close" : "Menu"}</button>
+        </div>
+        <nav id="workspace-navigation" className={`nav-list ${navOpen ? "open" : ""}`} aria-label="Workspace navigation">
+          {activeClient && NAV_SECTIONS.map(([section, items]) => <div className="nav-group" key={section}>
+            <span className="nav-section">{section}</span>
+            {items.map(([id, label]) => <button key={id} type="button" className={`nav-item ${workspace === id ? "active" : ""}`}
+              aria-current={workspace === id ? "page" : undefined} onClick={() => openWorkspace(id)}>{label}</button>)}
+          </div>)}
+          <div className="nav-group">
+            <button type="button" className={`nav-item ${workspace === "account" ? "active" : ""}`}
+              aria-current={workspace === "account" ? "page" : undefined} onClick={() => openWorkspace("account")}>Account</button>
+          </div>
         </nav>
-        <div className="session-controls">
+        <div className={`session-controls ${navOpen ? "open" : ""}`}>
           {activeClient && <label>
             Client
             <select value={clientId} onChange={(event) => selectClient(event.target.value)}>

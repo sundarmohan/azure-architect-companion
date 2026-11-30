@@ -19,7 +19,7 @@ import {
   updateMonitoringAlert,
   updateThresholdRule,
 } from "../services/api";
-import { displayLabel, snapshotTime } from "./AzureSnapshotWorkspace";
+import { displayLabel, snapshotTime, statusTone } from "./AzureSnapshotWorkspace";
 
 const NUMBER = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const SEVERITY_ORDER = ["critical", "high", "medium", "low", "informational"];
@@ -118,6 +118,22 @@ function EvidenceList({ evidence }) {
   </div>)}</dl>;
 }
 
+function HealthBar({ totals }) {
+  const parts = [
+    ["Healthy", totals.available, "good"], ["Degraded", totals.degraded, "warn"],
+    ["Unavailable", totals.unavailable, "bad"], ["Unknown", totals.unknown, "muted"],
+  ].map(([label, count, tone]) => [label, Number(count) || 0, tone]);
+  const total = parts.reduce((sum, [, count]) => sum + count, 0);
+  if (!total) return null;
+  return <figure className="health-bar" aria-label="Resource health distribution">
+    <div className="health-bar-track">{parts.filter(([, count]) => count).map(([label, count, tone]) =>
+      <span key={label} className={`health-bar-segment ${tone}`} style={{ flexGrow: count }} title={`${label}: ${count}`} />)}
+    </div>
+    <figcaption>{parts.map(([label, count, tone]) => <span key={label} className="health-bar-legend">
+      <i className={tone} aria-hidden="true" />{label} · {count}</span>)}</figcaption>
+  </figure>;
+}
+
 function Kpi({ label, value, tone }) {
   return <article className={`platform-card intel-kpi ${tone ? `intel-kpi-${tone}` : ""}`}>
     <h3>{label}</h3><div className="platform-value">{value ?? "—"}</div>
@@ -174,7 +190,7 @@ export function MonitoringOverview({ subscription, canEdit }) {
         {canEdit && <div className="actions"><button type="button" disabled={busy} onClick={evaluate}>
           {busy ? "Evaluating…" : "Run evaluation now"}</button></div>}
       </div>
-      <div className="platform-grid">
+      <div className="platform-grid kpi-grid">
         <Kpi label="Monitored resources" value={totals.monitored_resources} />
         <Kpi label="Healthy" value={totals.available} tone="good" />
         <Kpi label="Degraded" value={totals.degraded} tone={totals.degraded ? "warn" : ""} />
@@ -190,6 +206,7 @@ export function MonitoringOverview({ subscription, canEdit }) {
         <Kpi label="Collection failures" value={totals.collection_failures} tone={totals.collection_failures ? "bad" : ""} />
         <Kpi label="Monitoring coverage" value={`${totals.monitoring_coverage_percent ?? 0}%`} />
       </div>
+      <HealthBar totals={totals} />
       <p className="intel-muted">
         {totals.inventory_resources} inventory resources · {totals.excluded_resources} excluded from monitoring ·
         Generated {snapshotTime(data.generated_at)}. Unknown health means no confirmed evidence; it is never treated as healthy.
@@ -215,8 +232,11 @@ export function MonitoringOverview({ subscription, canEdit }) {
         </tr>)}</tbody>
       </table></div> : <p>No monitored resources match the filters. Refresh the monitoring snapshot first.</p>}
       <h3>Collection</h3>
-      <ul>{data.collection.map((row) => <li key={row.kind}>{displayLabel(row.kind)}: {displayLabel(row.status)}
-        {row.last_success_at ? ` · last success ${snapshotTime(row.last_success_at)}` : ""}</li>)}</ul>
+      <ul className="collection-list">{data.collection.map((row) => <li key={row.kind}>
+        <strong>{displayLabel(row.kind)}</strong>
+        <span className={`status-badge ${statusTone(row.status)}`}>{displayLabel(row.status)}</span>
+        {row.last_success_at && <span className="intel-muted">Last success {snapshotTime(row.last_success_at)}</span>}
+      </li>)}</ul>
     </>}
   </section>;
 }

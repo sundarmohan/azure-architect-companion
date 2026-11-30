@@ -116,7 +116,7 @@ export default function ArchitectureWorkspace({ canEdit, canApprove }) {
 
   if (active && showDesigner) {
     return (
-      <section className="workspace-panel">
+      <section className="workspace-panel studio-panel">
         <div className="workspace-header">
           <div>
             <div className="workspace-eyebrow">Architecture</div>

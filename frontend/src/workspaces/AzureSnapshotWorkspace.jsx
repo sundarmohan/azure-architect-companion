@@ -16,6 +16,15 @@ export function displayLabel(value) {
   return String(value || "Unknown").replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
 }
 
+const STATUS_TONE = {
+  synced: "good", partial_failure: "warn", not_synced: "warn", inventory_required: "warn",
+  authentication_failure: "bad", permission_failure: "bad", provider_error: "bad", not_configured: "muted",
+};
+
+export function statusTone(status) {
+  return STATUS_TONE[status] || "muted";
+}
+
 export function snapshotTime(value) {
   const date = new Date(value);
   return value && Number.isFinite(date.getTime()) ? date.toLocaleString() : "Never";
@@ -53,30 +62,37 @@ function SnapshotPanel({ subscription, canRefresh, loadSnapshot, refreshSnapshot
   }
 
   return <>
-    <section className="card account-form">
-      <h2>Collection status</h2>
-      {error && <div className="error" role="alert">{error}</div>}
-      {loading && <p role="status">Loading subscription snapshot…</p>}
-      {snapshot && <>
-        <p role="status">{SNAPSHOT_STATUS[snapshot.status] || displayLabel(snapshot.status)}</p>
-        {snapshot.failure_reason && snapshot.failure_reason !== snapshot.status && <p>{SNAPSHOT_STATUS[snapshot.failure_reason] || displayLabel(snapshot.failure_reason)}</p>}
-        {snapshot.failure_stage && snapshot.status !== "synced" && <p>Failed stage: {displayLabel(snapshot.failure_stage)}.</p>}
-        {snapshot.evidence_freshness && <p>Evidence freshness: {displayLabel(snapshot.evidence_freshness)}.</p>}
-        <p>Last attempt {snapshotTime(snapshot.last_attempt_at)} · Last complete collection {snapshotTime(snapshot.last_success_at)}</p>
-        {(snapshot.showing_retained_data || (snapshot.last_success_at && snapshot.status !== "synced")) &&
-          <><p>Showing the last available data.</p><p>Retained evidence does not confirm the current Azure state.</p></>}
-        {snapshot.correlation_id && snapshot.status !== "synced" && <p>Support reference: <code>{snapshot.correlation_id}</code></p>}
-      </>}
-      <div className="actions">
-        <button className="dismiss" disabled={loading || refreshing} onClick={() => {
-          setLoading(true);
-          setError("");
-          setReadCount((count) => count + 1);
-        }}>Reload saved snapshot</button>
-        {canRefresh && <button disabled={loading || refreshing} onClick={refresh}>
-          {refreshing ? "Refreshing…" : "Refresh snapshot"}
-        </button>}
+    <section className="status-panel" aria-labelledby={`collection-status-${subscription}`}>
+      <div className="status-panel-main">
+        <h2 id={`collection-status-${subscription}`}>Collection status</h2>
+        {loading && <span className="status-badge muted" role="status">Loading subscription snapshot…</span>}
+        {snapshot && <span className={`status-badge ${statusTone(snapshot.status)}`} role="status">
+          {SNAPSHOT_STATUS[snapshot.status] || displayLabel(snapshot.status)}
+        </span>}
+        {snapshot && <dl className="status-panel-meta">
+          <div><dt>Last attempt</dt><dd>{snapshotTime(snapshot.last_attempt_at)}</dd></div>
+          <div><dt>Last complete collection</dt><dd>{snapshotTime(snapshot.last_success_at)}</dd></div>
+          {snapshot.evidence_freshness && <div><dt>Evidence freshness</dt><dd>{displayLabel(snapshot.evidence_freshness)}</dd></div>}
+        </dl>}
+        <div className="actions status-panel-actions">
+          <button className="dismiss" disabled={loading || refreshing} onClick={() => {
+            setLoading(true);
+            setError("");
+            setReadCount((count) => count + 1);
+          }}>Reload saved snapshot</button>
+          {canRefresh && <button disabled={loading || refreshing} onClick={refresh}>
+            {refreshing ? "Refreshing…" : "Refresh snapshot"}
+          </button>}
+        </div>
       </div>
+      {error && <div className="error" role="alert">{error}</div>}
+      {snapshot && snapshot.status !== "synced" && <div className="status-panel-notes">
+        {snapshot.failure_reason && snapshot.failure_reason !== snapshot.status && <p>{SNAPSHOT_STATUS[snapshot.failure_reason] || displayLabel(snapshot.failure_reason)}</p>}
+        {snapshot.failure_stage && <p>Failed stage: {displayLabel(snapshot.failure_stage)}.</p>}
+        {snapshot.correlation_id && <p>Support reference: <code>{snapshot.correlation_id}</code></p>}
+      </div>}
+      {snapshot && (snapshot.showing_retained_data || (snapshot.last_success_at && snapshot.status !== "synced")) &&
+        <div className="status-panel-notes"><p>Showing the last available data.</p><p>Retained evidence does not confirm the current Azure state.</p></div>}
     </section>
     {children(snapshot, subscription, setSnapshot)}
   </>;
@@ -106,16 +122,16 @@ export default function AzureSnapshotWorkspace({ title, description, canRefresh,
     <div className="workspace-header"><div>
       <h1>{title}</h1>
       <p>{description}</p>
-    </div></div>
+    </div>
+    {subscription && <label className="inline-field subscription-picker">Subscription
+      <select value={subscription} onChange={(event) => setSubscription(event.target.value)}>
+        {subscriptions.map((id) => <option key={id} value={id}>{id}</option>)}
+      </select></label>}
+    </div>
     {error && <div className="error" role="alert">{error}</div>}
     {!connection && !error && <p role="status">Loading Azure connections…</p>}
     {connection && !subscriptions.length && <p>{SNAPSHOT_STATUS.not_configured}</p>}
     {subscription && <>
-      <div className="card account-form">
-        <label>Subscription<select value={subscription} onChange={(event) => setSubscription(event.target.value)}>
-          {subscriptions.map((id) => <option key={id} value={id}>{id}</option>)}
-        </select></label>
-      </div>
       <SnapshotPanel key={subscription} subscription={subscription} canRefresh={canRefresh} loadSnapshot={loadSnapshot} refreshSnapshot={refreshSnapshot}>
         {children}
       </SnapshotPanel>

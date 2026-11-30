@@ -287,8 +287,10 @@ export default function AzureMonitoringWorkspace({ canRefresh, canManageSchedule
       {tab === "unused" && <UnusedResources key={subscription} subscription={subscription} canEdit={canRefresh} />}
       {tab === "config" && <MonitoringConfiguration key={subscription} subscription={subscription} canManage={canManageSchedule} />}
       {tab === "health" && <>
-      {canManageSchedule && <MonitoringSchedule subscription={subscription} />}
-      <AzureMetricThreshold subscription={subscription} canManage={canManageSchedule} />
+      <div className="panel-grid">
+        {canManageSchedule && <MonitoringSchedule subscription={subscription} />}
+        <AzureMetricThreshold subscription={subscription} canManage={canManageSchedule} />
+      </div>
       {snapshot && <MonitoringResources snapshot={snapshot} subscription={subscription} canAcknowledge={canRefresh}
         onAcknowledge={(saved) => setSnapshot((current) => current && ({
           ...current,
