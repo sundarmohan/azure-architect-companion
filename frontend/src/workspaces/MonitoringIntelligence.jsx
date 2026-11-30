@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   createThresholdRule,
+  deleteNotificationChannel,
   deleteThresholdRule,
   evaluateMonitoring,
+  getAzureHealthIncidents,
   getAzureInventory,
   getCollectionHealth,
   getMonitoringAlert,
@@ -10,12 +12,17 @@ import {
   getMonitoringCapacity,
   getMonitoringOverview,
   getMonitoringSettings,
+  getNotificationChannel,
   getThresholdRules,
   getUnusedResources,
+  linkCorrelatedAlerts,
   listMonitoringAlerts,
+  listMonitoringCorrelations,
   refreshAzureUtilization,
   reviewUnusedResource,
   saveMonitoringSettings,
+  saveNotificationChannel,
+  testNotificationChannel,
   updateMonitoringAlert,
   updateThresholdRule,
 } from "../services/api";
@@ -869,6 +876,136 @@ function ThresholdRules({ subscription, canManage }) {
   </div>;
 }
 
+export function CorrelatedAlerts({ subscription, canEdit }) {
+  const groups = useLoad(() => listMonitoringCorrelations(subscription), [subscription]);
+  const incidents = useLoad(() => canEdit ? getAzureHealthIncidents(subscription, 1) : Promise.resolve(null),
+    [subscription, canEdit]);
+  const [choice, setChoice] = useState({});
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const options = incidents.data?.incidents || [];
+
+  async function link(group) {
+    setMessage("");
+    setError("");
+    try {
+      const result = await linkCorrelatedAlerts(subscription, {
+        alert_ids: group.alerts.map((alert) => alert.id), incident_id: choice[group.key],
+      });
+      setMessage(`${result.linked} alerts linked to the incident.`);
+      groups.reload();
+    } catch (failure) {
+      if (failure.name !== "AbortError") setError(failure.message);
+    }
+  }
+
+  return <section className="card account-form">
+    <h2>Correlated alerts</h2>
+    <p className="intel-muted">Active alerts on the same resource within 24 hours are grouped with one timeline. Grouping
+      shows related indicators; it does not confirm a common cause.</p>
+    <Feedback error={groups.error || error} message={message} loading={groups.loading && !groups.data} />
+    {groups.data && (groups.data.length ? groups.data.map((group) => <details key={group.key} className="intel-picker">
+      <summary><SeverityBadge value={group.top_severity} /> {group.resource_name || group.resource_id} ·{" "}
+        {group.alert_count} alerts · {group.categories.map(displayLabel).join(", ")}</summary>
+      <ul>{group.alerts.map((alert) => <li key={alert.id}><SeverityBadge value={alert.severity} /> {alert.title}
+        <span className="intel-muted"> · {displayLabel(alert.status)}{alert.incident_id ? " · linked to incident" : ""}</span></li>)}</ul>
+      <h4>Timeline</h4>
+      <ol className="intel-timeline">{group.timeline.map((event, index) => <li key={index}>
+        {snapshotTime(event.created_at)} — {event.alert_title}: {displayLabel(event.kind)}
+        {event.to_status ? ` (${displayLabel(event.to_status)})` : ""}</li>)}</ol>
+      {canEdit && <div className="intel-filters">
+        <label>Link group to incident<select value={choice[group.key] || ""}
+          onChange={(event) => setChoice({ ...choice, [group.key]: event.target.value })}>
+          <option value="">Select an incident</option>
+          {options.map((incident) => <option key={incident.id} value={incident.id}>
+            {String(incident.resource_id || incident.id).split("/").at(-1)} · {displayLabel(incident.status)}</option>)}
+        </select></label>
+        <div className="actions"><button type="button" disabled={!choice[group.key]} onClick={() => link(group)}>
+          Link {group.alert_count} alerts</button></div>
+      </div>}
+    </details>) : <p>No correlated alert groups. Related alerts appear here when two or more are active on one resource.</p>)}
+  </section>;
+}
+
+const CHANNEL_HELP = {
+  teams: "Microsoft Teams Workflows webhook (Adaptive Card)",
+  slack: "Slack incoming webhook",
+  generic: "Generic HTTPS endpoint receiving JSON",
+};
+
+export function NotificationSettings({ subscription }) {
+  const channel = useLoad(() => getNotificationChannel(subscription), [subscription]);
+  const [form, setForm] = useState(null);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const data = channel.data;
+  useEffect(() => {
+    if (data) setForm({ channel_format: data.channel_format || "teams", url: "", min_severity: data.min_severity,
+      enabled: data.configured ? data.enabled : true });
+  }, [data]);
+
+  async function act(action, success) {
+    setBusy(true);
+    setMessage("");
+    setError("");
+    try {
+      const result = await action();
+      setMessage(typeof success === "function" ? success(result) : success);
+      channel.reload();
+    } catch (failure) {
+      if (failure.name !== "AbortError") setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function save(event) {
+    event.preventDefault();
+    const payload = { channel_format: form.channel_format, min_severity: form.min_severity, enabled: form.enabled };
+    if (form.url.trim()) payload.url = form.url.trim();
+    void act(() => saveNotificationChannel(subscription, payload), "Notification channel saved.");
+  }
+
+  return <div className="account-form">
+    <h3>Alert notifications</h3>
+    <p className="intel-muted">New alerts and severity increases at or above the minimum severity are sent once. Messages
+      contain the title, severity, resource, detection time, a short explanation and the next step, never logs or
+      credentials.</p>
+    <Feedback error={channel.error || error} message={message} loading={channel.loading && !data} />
+    {data && form && <form onSubmit={save}>
+      <fieldset disabled={busy} className="intel-form-grid">
+        <label>Channel<select value={form.channel_format}
+          onChange={(event) => setForm({ ...form, channel_format: event.target.value })}>
+          {Object.entries(CHANNEL_HELP).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        <label>Webhook URL<input type="password" autoComplete="off" value={form.url}
+          placeholder={data.configured ? `Saved for ${data.host} (leave blank to keep)` : "https://…"}
+          onChange={(event) => setForm({ ...form, url: event.target.value })} required={!data.configured} /></label>
+        <label>Minimum severity<select value={form.min_severity}
+          onChange={(event) => setForm({ ...form, min_severity: event.target.value })}>
+          {["critical", "high", "medium", "low"].map((value) => <option key={value} value={value}>{displayLabel(value)}</option>)}
+        </select></label>
+        <label className="observability-checkbox"><input type="checkbox" checked={form.enabled}
+          onChange={(event) => setForm({ ...form, enabled: event.target.checked })} /> Send notifications</label>
+        <div className="actions intel-wide">
+          <button type="submit">Save channel</button>
+          {data.configured && <>
+            <button type="button" className="dismiss" onClick={() => act(() => testNotificationChannel(subscription),
+              (result) => `Test notification: ${displayLabel(result.status)}.`)}>Send test</button>
+            <button type="button" className="danger" onClick={() => act(() => deleteNotificationChannel(subscription),
+              "Notification channel removed.")}>Remove</button>
+          </>}
+        </div>
+      </fieldset>
+    </form>}
+    {data?.configured && <p className="intel-muted">Last delivery: {displayLabel(data.last_status || "none yet")}
+      {data.last_attempt_at ? ` · ${snapshotTime(data.last_attempt_at)}` : ""}</p>}
+    {data && !data.public_link_configured && <p className="intel-muted">Set MONITORAI_PUBLIC_URL on the server to include
+      a link to MonitorAI in each message.</p>}
+  </div>;
+}
+
 export function MonitoringConfiguration({ subscription, canManage }) {
   return <>
     <CollectionHealth subscription={subscription} />
@@ -877,6 +1014,7 @@ export function MonitoringConfiguration({ subscription, canManage }) {
       {canManage ? <MonitoringSettingsForm subscription={subscription} />
         : <p>A client administrator can change detection, alerting and per-resource monitoring settings.</p>}
       <ThresholdRules subscription={subscription} canManage={canManage} />
+      {canManage && <NotificationSettings subscription={subscription} />}
     </section>
   </>;
 }

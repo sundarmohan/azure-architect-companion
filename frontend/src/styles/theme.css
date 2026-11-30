@@ -522,3 +522,19 @@ body { background: var(--c-bg); color: var(--c-text); }
 .app-main .card:has(> label:only-child > select) > label > select { width: auto; max-width: min(360px, 100%); }
 
 .app-main .notice { padding: var(--space-2) var(--space-3); border: 1px solid #f4d7a6; border-radius: var(--radius); background: var(--c-warn-bg); color: var(--c-warn); font-size: 13px; }
+
+/* Network topology */
+.app-main .topology-canvas { width: 100%; max-width: 100%; height: min(65dvh, 560px); min-height: 280px; overflow: hidden; border: 1px solid var(--c-border); border-radius: var(--radius); }
+.app-main .topology-legend { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.app-main .topology-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.app-main .topology-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 2px solid var(--c-border); }
+.app-main .topology-swatch.public { border-color: var(--c-warn); background: var(--c-warn-bg); }
+.app-main .topology-swatch.unhealthy { border-color: var(--c-bad); background: var(--c-bad-bg); }
+.app-main .topology-swatch.finding { border-style: dashed; border-color: var(--c-bad); }
+.app-main .topology-toggle { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; }
+.app-main .topology-toggle input { width: auto; }
+.app-main .react-flow__node.topology-node { max-width: 200px; overflow-wrap: anywhere; font-size: 12px; }
+.app-main .react-flow__node.topology-node.public { border: 2px solid var(--c-warn); background: var(--c-warn-bg); }
+.app-main .react-flow__node.topology-node.unhealthy { border: 2px solid var(--c-bad); background: var(--c-bad-bg); }
+.app-main .react-flow__node.topology-node.finding { outline: 2px dashed var(--c-bad); outline-offset: 3px; }
+.app-main .react-flow__node.topology-node.selected-node { box-shadow: 0 0 0 3px var(--c-accent); font-weight: 600; }

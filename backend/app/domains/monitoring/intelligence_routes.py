@@ -245,11 +245,14 @@ async def safe_evaluate(_db, client_id, subscription_id, kinds):
     from app.db.session import SessionLocal
     async with SessionLocal() as session:
         try:
-            return await evaluate_subscription(session, client_id, subscription_id, kinds)
+            results = await evaluate_subscription(session, client_id, subscription_id, kinds)
         except Exception as error:  # evaluation never breaks collection
             await session.rollback()
             logger.warning("Monitoring evaluation failed (%s)", type(error).__name__)
             return {}
+    from .notifications import safe_deliver
+    await safe_deliver(client_id, subscription_id)
+    return results
 
 
 # ---------------------------------------------------------------------------

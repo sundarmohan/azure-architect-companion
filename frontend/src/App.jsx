@@ -33,7 +33,10 @@ const NAV_SECTIONS = [
 export default function App() {
   const [user, setUser] = useState(null);
   const [clientId, setClientId] = useState("");
-  const [workspace, setWorkspace] = useState("overview");
+  const [workspace, setWorkspace] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get("workspace");
+    return NAV_SECTIONS.some(([, items]) => items.some(([id]) => id === requested)) ? requested : "overview";
+  });
   const [checking, setChecking] = useState(true);
   const [signingOut, setSigningOut] = useState(false);
   const [notice, setNotice] = useState("");

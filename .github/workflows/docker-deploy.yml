@@ -72,6 +72,9 @@ jobs:
           # used by deploy/deploy.sh, then the upgrade again.
           alembic upgrade 0036_azure_collection_state
           alembic upgrade head
+          alembic downgrade 0039_monitoring_intel
+          test "$(alembic current | awk 'NF {print $1}')" = 0039_monitoring_intel
+          alembic upgrade head
           alembic downgrade 0036_azure_collection_state
           test "$(alembic current | awk 'NF {print $1}')" = 0036_azure_collection_state
           alembic upgrade head

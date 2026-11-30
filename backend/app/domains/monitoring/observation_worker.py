@@ -51,6 +51,8 @@ async def run_job(client_id, subscription_id, generation, include_security):
         context = await observation_context(db, client_id, subscription_id)
         if context is not None:
             await evaluate_traffic_sources(db, client_id, subscription_id, context.credentials)
+            from .notifications import safe_deliver
+            await safe_deliver(client_id, subscription_id)
 
 
 async def run_worker():

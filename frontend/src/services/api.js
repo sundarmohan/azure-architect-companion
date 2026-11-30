@@ -254,6 +254,13 @@ export const listObservedIps=(id,params={})=>fetchRequest(`/azure/network/ips${s
 export const getObservedIp=(id,ip)=>fetchRequest(`/azure/network/ips/${encodeURIComponent(ip)}${scoped(id)}`);
 export const classifyObservedIp=(id,ip,data)=>writeJson(`/azure/network/ips/${encodeURIComponent(ip)}/classification${scoped(id)}`,"PUT",data);
 export const getIdentitySignals=(id,days)=>fetchRequest(`/azure/network/identity-signals${scoped(id,{days})}`);
+export const checkEffectiveConnectivity=(id,resourceId)=>writeJson(`/azure/network/effective-connectivity${scoped(id)}`,"POST",{resource_id:resourceId});
+export const listMonitoringCorrelations=id=>fetchRequest(`/azure/monitoring/correlations${scoped(id)}`);
+export const linkCorrelatedAlerts=(id,data)=>writeJson(`/azure/monitoring/correlations/link${scoped(id)}`,"POST",data);
+export const getNotificationChannel=id=>fetchRequest(`/azure/monitoring/notifications${scoped(id)}`);
+export const saveNotificationChannel=(id,data)=>writeJson(`/azure/monitoring/notifications${scoped(id)}`,"PUT",data);
+export const deleteNotificationChannel=id=>writeJson(`/azure/monitoring/notifications${scoped(id)}`,"DELETE");
+export const testNotificationChannel=id=>writeJson(`/azure/monitoring/notifications/test${scoped(id)}`,"POST");
 export const getAzureNetwork=id=>fetchRequest(`/azure/network${subscriptionQuery(id)}`);
 export const refreshAzureNetwork=id=>request(`/azure/network/refresh${subscriptionQuery(id)}`,{method:"POST"});
 export const getAzureSecurity=id=>fetchRequest(`/azure/security${subscriptionQuery(id)}`);

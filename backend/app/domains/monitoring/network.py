@@ -308,6 +308,15 @@ def project_network_resource(item, payload, kind, subscription_id):
                 ))
         for public_ip in rows(props.get("publicIpAddresses")):
             link(resource_id, public_ip.get("id"), "uses_public_ip")
+        if kind == "networkinterfaces":
+            link_resource(resource_id, reference(props.get("virtualMachine")), "attached_to_vm")
+        if kind in {"loadbalancers", "applicationgateways"}:
+            # Backend pool members are NIC IP configurations; link the pool owner to the NIC.
+            for pool in rows(props.get("backendAddressPools"))[:50]:
+                for config in rows(obj(pool.get("properties")).get("backendIPConfigurations"))[:200]:
+                    member = scoped_network_id(reference(config), subscription_id)
+                    if member and len(member.split("/")) == 11 and member.split("/")[7].casefold() == "networkinterfaces":
+                        link(resource_id, member.rsplit("/", 2)[0], "routes_to_backend")
         if kind == "azurefirewalls":
             facts.update(string_fields(props, threat_intelligence_mode="threatIntelMode"))
             facts["classic_rule_collection_count"] = sum(

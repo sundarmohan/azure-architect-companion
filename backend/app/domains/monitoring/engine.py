@@ -1001,6 +1001,9 @@ EXEMPT_SUBNETS = {"gatewaysubnet", "azurefirewallsubnet", "azurefirewallmanageme
                   "azurebastionsubnet", "routeserversubnet"}
 
 
+BROAD_PORT_RANGE = 100
+
+
 def port_ranges(values) -> list[tuple[int, int]]:
     ranges = []
     for value in values or []:
@@ -1050,10 +1053,16 @@ def exposure_findings(resources: list[dict], links: list[dict]) -> list[dict]:
                 evidence = [f"Rule {rule.get('name')} priority {rule.get('priority')} allows inbound from Internet "
                             f"to ports {', '.join(rule.get('destination_ports') or ['unknown'])} "
                             f"({rule.get('protocol') or 'any'})."]
+                broad = sum(high - low + 1 for low, high in ranges) >= BROAD_PORT_RANGE
                 if any_port or exposed:
                     add(resource, "nsg_sensitive_internet_inbound", "high",
                         f"Internet inbound access to {'all ports' if any_port else ', '.join(exposed)} on {resource_label(resource)}",
                         "An NSG rule allows inbound traffic from any Internet source to administrative or data ports.",
+                        evidence)
+                elif broad:
+                    add(resource, "nsg_broad_internet_inbound", "medium",
+                        f"Overly permissive Internet inbound port range in rule {rule.get('name')} on {resource_label(resource)}",
+                        f"An NSG rule allows inbound traffic from any Internet source to {BROAD_PORT_RANGE} or more ports.",
                         evidence)
                 else:
                     add(resource, "nsg_internet_inbound", "medium",
@@ -1112,6 +1121,17 @@ def exposure_findings(resources: list[dict], links: list[dict]) -> list[dict]:
                         f"Default route to Internet in {resource_label(resource)}",
                         "A user-defined default route sends traffic directly to the Internet instead of a firewall.",
                         [f"Route {route.get('name')}: {route.get('destination')} -> {route.get('next_hop_type')}"])
+                hop = str(route.get("next_hop_type", "")).casefold()
+                if hop == "virtualappliance" and not route.get("next_hop_addresses"):
+                    add(resource, "route_missing_next_hop", "medium",
+                        f"Route {route.get('name')} in {resource_label(resource)} has no appliance address",
+                        "A virtual-appliance route has no valid next-hop IP address; matching traffic may be dropped.",
+                        [f"Route {route.get('name')}: {route.get('destination')} -> VirtualAppliance (no address)"])
+                elif hop == "none":
+                    add(resource, "route_drops_traffic", "low",
+                        f"Route {route.get('name')} in {resource_label(resource)} drops traffic",
+                        "A route with next hop None discards traffic to its destination. Confirm this is intended.",
+                        [f"Route {route.get('name')}: {route.get('destination')} -> None"])
     for link in links:
         if link.get("kind") == "peering_configured":
             source = {"id": link.get("source"), "name": str(link.get("source", "")).rsplit("/", 1)[-1],

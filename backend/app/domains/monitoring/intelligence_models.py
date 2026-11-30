@@ -87,6 +87,8 @@ class MonitoringAlert(Base):
     last_detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     suppressed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notified_severity: Mapped[str | None] = mapped_column(String(16))
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -140,4 +142,21 @@ class MonitoringUnusedReview(Base):
     status: Mapped[str] = mapped_column(String(24))
     note: Mapped[str | None] = mapped_column(Text)
     actor_id: Mapped[UUID]
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MonitoringNotificationChannel(Base):
+    """One outbound webhook per client subscription. The URL is encrypted because webhook URLs embed secrets."""
+
+    __tablename__ = "monitoring_notification_channels"
+
+    client_id: Mapped[UUID] = mapped_column(ForeignKey("client_workspaces.id", ondelete="CASCADE"), primary_key=True)
+    subscription_id: Mapped[UUID] = mapped_column(primary_key=True)
+    channel_format: Mapped[str] = mapped_column(String(16))
+    ciphertext: Mapped[str] = mapped_column(Text)
+    host: Mapped[str] = mapped_column(String(255))
+    min_severity: Mapped[str] = mapped_column(String(16), default="high")
+    enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    last_status: Mapped[str | None] = mapped_column(String(40))
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -12,7 +12,7 @@ import AzureDiagnostics from "./AzureDiagnostics";
 import AzureHealthIncidents from "./AzureHealthIncidents";
 import AzureMetricThreshold from "./AzureMetricThreshold";
 import {
-  CapacityRisk, MonitoringAlerts, MonitoringConfiguration, MonitoringOverview, UnusedResources,
+  CapacityRisk, CorrelatedAlerts, MonitoringAlerts, MonitoringConfiguration, MonitoringOverview, UnusedResources,
 } from "./MonitoringIntelligence";
 import WorkspaceTabs from "./WorkspaceTabs";
 
@@ -282,7 +282,10 @@ export default function AzureMonitoringWorkspace({ canRefresh, canManageSchedule
     {(snapshot, subscription, setSnapshot) => <>
       <WorkspaceTabs tabs={MONITORING_TABS} active={tab} onChange={setTab} label="Infrastructure Monitoring sections" />
       {tab === "overview" && <MonitoringOverview key={subscription} subscription={subscription} canEdit={canRefresh} />}
-      {tab === "alerts" && <MonitoringAlerts key={subscription} subscription={subscription} canEdit={canRefresh} />}
+      {tab === "alerts" && <>
+        <MonitoringAlerts key={subscription} subscription={subscription} canEdit={canRefresh} />
+        <CorrelatedAlerts key={`correlations-${subscription}`} subscription={subscription} canEdit={canRefresh} />
+      </>}
       {tab === "risk" && <CapacityRisk key={subscription} subscription={subscription} canEdit={canRefresh} />}
       {tab === "unused" && <UnusedResources key={subscription} subscription={subscription} canEdit={canRefresh} />}
       {tab === "config" && <MonitoringConfiguration key={subscription} subscription={subscription} canManage={canManageSchedule} />}

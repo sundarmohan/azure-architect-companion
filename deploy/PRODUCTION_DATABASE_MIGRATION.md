@@ -8,7 +8,17 @@ previous image.
 | From (production) | To (candidate head) | Rollback schema target | Status |
 |---|---|---|---|
 | `0020_assessment_records` | `0036_azure_collection_state` | none (image only) | Applied with release `dc3d1cc` |
-| `0036_azure_collection_state` | `0039_monitoring_intel` | `0036_azure_collection_state` | Approved in script; **not yet applied** |
+| `0036_azure_collection_state` | `0039_monitoring_intel` | `0036_azure_collection_state` | Applied (release `eef1c19`) |
+| `0039_monitoring_intel` | `0040_monitoring_notify` | `0039_monitoring_intel` | Approved in script; not yet applied |
+
+## Release 0039 → 0040 (monitoring notifications)
+
+`0040_monitoring_notify` creates `monitoring_notification_channels` and adds two nullable columns
+(`notified_severity`, `notified_at`) to `monitoring_intel_alerts`. No data is rewritten. The previous image
+(head `0039`) cannot start on `0040`, so rollback runs `alembic downgrade 0039_monitoring_intel` first, which
+drops the channel table (webhook configuration) and the two columns; a backup is taken before the downgrade.
+Set `MONITORAI_PUBLIC_URL=https://<public host>` in `~/monitorai-v22/.env` to include MonitorAI links in
+notifications (optional).
 
 ## Release 0036 → 0039 (monitoring intelligence)
 

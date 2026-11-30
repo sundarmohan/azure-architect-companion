@@ -24,6 +24,8 @@ from app.domains.monitoring.diagnostics import router as diagnostics_router
 from app.domains.monitoring.identity_signals import router as identity_signal_router
 from app.domains.monitoring.intelligence_routes import router as monitoring_intelligence_router
 from app.domains.monitoring.traffic import router as traffic_router
+from app.domains.monitoring.connectivity import router as connectivity_router
+from app.domains.monitoring.notifications import router as notification_router
 from app.domains.monitoring.metric_thresholds import router as metric_threshold_router
 from app.domains.monitoring.observation_routes import router as observation_router
 from app.domains.monitoring.security_routes import router as security_router
@@ -93,6 +95,8 @@ api_router.include_router(metric_threshold_router, prefix="/azure", tags=["azure
 api_router.include_router(monitoring_alert_router, prefix="/azure", tags=["monitoring-alerts"])
 api_router.include_router(monitoring_intelligence_router, prefix="/azure", tags=["monitoring-intelligence"])
 api_router.include_router(traffic_router, prefix="/azure", tags=["network-intelligence"])
+api_router.include_router(connectivity_router, prefix="/azure", tags=["network-intelligence"])
+api_router.include_router(notification_router, prefix="/azure", tags=["monitoring-notifications"])
 api_router.include_router(identity_signal_router, prefix="/azure", tags=["identity-signals"])
 api_router.include_router(diagnostics_router, prefix="/azure/diagnostics", tags=["azure-diagnostics"])
 api_router.include_router(security_router, prefix="/azure/security", tags=["azure-security"])

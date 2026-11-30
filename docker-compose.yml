@@ -31,6 +31,8 @@ services:
       MONITORAI_BOOTSTRAP_USERNAME: ${MONITORAI_BOOTSTRAP_USERNAME:-}
       MONITORAI_BOOTSTRAP_PASSWORD: ${MONITORAI_BOOTSTRAP_PASSWORD:-}
       MONITORAI_AZURE_ENCRYPTION_KEY: ${MONITORAI_AZURE_ENCRYPTION_KEY:-}
+      # Public HTTPS origin used for links in monitoring notifications (optional).
+      MONITORAI_PUBLIC_URL: ${MONITORAI_PUBLIC_URL:-}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-monitorai}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-monitorai}
     ports:
       - "127.0.0.1:8003:8000"

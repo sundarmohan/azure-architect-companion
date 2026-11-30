@@ -77,6 +77,7 @@ async def publish_signals(db: AsyncSession, client_id: UUID, subscription_id: UU
             add_event(db, alert, "reopened", from_status="resolved", to_status="new",
                       note="The condition returned within the cooldown period.")
             alert.status, alert.resolved_at, alert.updated_at = "new", None, now
+            alert.notified_severity, alert.notified_at = None, None  # a returning condition is notified again
             counts["reopened"] += 1
         if alert is None:
             alert = MonitoringAlert(
@@ -346,3 +347,137 @@ async def update_alert(alert_id: UUID, payload: AlertUpdate, request: Request, s
     result = await alert_detail(db, alert)
     await db.commit()
     return result
+
+
+# ---------------------------------------------------------------------------
+# Incident correlation (MONITORNETWORK.md "Incident correlation")
+# ---------------------------------------------------------------------------
+
+CORRELATION_WINDOW = timedelta(hours=24)
+MAX_CORRELATED = 500
+
+
+def correlation_groups(alerts: list, now: datetime) -> list[dict]:
+    """Group active alerts that point at the same resource within the correlation window.
+
+    Related indicators (for example a traffic spike, high CPU, HTTP 5xx and WAF events on one
+    resource) become one group with a shared timeline instead of unrelated alerts. Grouping is
+    evidence-based on the affected resource only; it never claims a common root cause.
+    """
+    buckets: dict[str, list] = {}
+    for alert in alerts:
+        if alert.resource_id and now - alert.last_detected_at <= CORRELATION_WINDOW:
+            buckets.setdefault(alert.resource_id.casefold(), []).append(alert)
+    groups = []
+    for key, members in buckets.items():
+        if len(members) < 2:
+            continue
+        members.sort(key=lambda item: item.first_detected_at)
+        top = max(members, key=lambda item: SEVERITY_RANK.get(item.severity, 0))
+        groups.append({
+            "key": key, "resource_id": members[0].resource_id,
+            "resource_name": next((item.resource_name for item in members if item.resource_name), None),
+            "alert_count": len(members), "categories": sorted({item.category for item in members}),
+            "top_severity": top.severity, "first_detected_at": members[0].first_detected_at,
+            "last_detected_at": max(item.last_detected_at for item in members),
+            "incident_ids": sorted({str(item.incident_id) for item in members if item.incident_id}),
+            "alerts": members,
+        })
+    groups.sort(key=lambda group: (-SEVERITY_RANK.get(group["top_severity"], 0), -group["alert_count"]))
+    return groups
+
+
+class CorrelationEvent(BaseModel):
+    alert_id: UUID
+    alert_title: str
+    kind: str
+    to_status: str | None
+    note: str | None
+    created_at: datetime
+
+
+class CorrelationGroup(BaseModel):
+    key: str
+    resource_id: str
+    resource_name: str | None
+    alert_count: int
+    categories: list[str]
+    top_severity: str
+    first_detected_at: datetime
+    last_detected_at: datetime
+    incident_ids: list[str]
+    alerts: list[AlertRead]
+    timeline: list[CorrelationEvent] = Field(default_factory=list)
+
+
+class CorrelationLink(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    alert_ids: list[UUID] = Field(min_length=1, max_length=50)
+    incident_id: UUID
+
+
+@router.get("/monitoring/correlations", response_model=list[CorrelationGroup])
+async def list_correlations(subscription_id: UUID | None = None, client_id: UUID = Depends(client_access),
+                            db: AsyncSession = Depends(get_db)):
+    selected = await selected_subscription(db, client_id, subscription_id)
+    if selected is None:
+        raise HTTPException(404, "Azure subscription is not configured")
+    now = datetime.now(timezone.utc)
+    alerts = (await db.scalars(select(MonitoringAlert).where(
+        MonitoringAlert.client_id == client_id, MonitoringAlert.subscription_id == selected,
+        MonitoringAlert.status.in_(ACTIVE), MonitoringAlert.last_detected_at >= now - CORRELATION_WINDOW,
+    ).order_by(MonitoringAlert.last_detected_at.desc()).limit(MAX_CORRELATED))).all()
+    groups = correlation_groups(list(alerts), now)[:50]
+    ids = [alert.id for group in groups for alert in group["alerts"]]
+    titles = {alert.id: alert.title for group in groups for alert in group["alerts"]}
+    events: dict[UUID, list] = {}
+    if ids:
+        for event in (await db.scalars(select(MonitoringAlertEvent).where(MonitoringAlertEvent.alert_id.in_(ids))
+                                       .order_by(MonitoringAlertEvent.created_at.desc()).limit(1000))).all():
+            events.setdefault(event.alert_id, []).append(event)
+    result = []
+    for group in groups:
+        timeline = sorted((event for alert in group["alerts"] for event in events.get(alert.id, [])),
+                          key=lambda event: event.created_at)[-40:]
+        result.append(CorrelationGroup(
+            **{**group, "alerts": [AlertRead.model_validate(alert) for alert in group["alerts"]]},
+            timeline=[CorrelationEvent(alert_id=event.alert_id, alert_title=titles[event.alert_id], kind=event.kind,
+                                       to_status=event.to_status, note=(event.note or "")[:300] or None,
+                                       created_at=event.created_at) for event in timeline],
+        ))
+    return result
+
+
+@router.post("/monitoring/correlations/link")
+async def link_correlated(payload: CorrelationLink, request: Request, subscription_id: UUID | None = None,
+                          client_id: UUID = Depends(client_access), db: AsyncSession = Depends(get_db)):
+    """Attach a correlated group of alerts to one existing incident so they share its timeline."""
+    require_editor(request)
+    selected = await selected_subscription(db, client_id, subscription_id)
+    if selected is None:
+        raise HTTPException(404, "Azure subscription is not configured")
+    incident = await db.scalar(select(AzureHealthIncident.id).where(
+        AzureHealthIncident.id == payload.incident_id, AzureHealthIncident.client_id == client_id,
+        AzureHealthIncident.subscription_id == selected,
+    ))
+    if incident is None:
+        raise HTTPException(404, "Incident not found for this subscription")
+    alerts = (await db.scalars(select(MonitoringAlert).where(
+        MonitoringAlert.client_id == client_id, MonitoringAlert.subscription_id == selected,
+        MonitoringAlert.id.in_(payload.alert_ids),
+    ).with_for_update())).all()
+    if len(alerts) != len(set(payload.alert_ids)):
+        raise HTTPException(404, "One or more alerts were not found for this subscription")
+    actor = request.state.account
+    now = datetime.now(timezone.utc)
+    linked = 0
+    for alert in alerts:
+        if alert.incident_id == payload.incident_id:
+            continue
+        add_event(db, alert, "incident_linked", actor_id=actor.id,
+                  note=f"Linked to incident {payload.incident_id} as part of a correlated group.")
+        alert.incident_id, alert.updated_at = payload.incident_id, now
+        linked += 1
+    audit(db, "link_correlated_alerts", actor, client_id, f"{payload.incident_id}:{linked}"[:200])
+    await db.commit()
+    return {"linked": linked, "incident_id": payload.incident_id}

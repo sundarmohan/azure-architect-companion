@@ -1,13 +1,23 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MonitoringAlerts, MonitoringOverview, UnusedResources } from "./MonitoringIntelligence";
 import {
-  getMonitoringAlert, getMonitoringOverview, getUnusedResources, listMonitoringAlerts, updateMonitoringAlert,
+  CorrelatedAlerts, MonitoringAlerts, MonitoringOverview, NotificationSettings, UnusedResources,
+} from "./MonitoringIntelligence";
+import {
+  getAzureHealthIncidents, getMonitoringAlert, getMonitoringOverview, getNotificationChannel, getUnusedResources,
+  linkCorrelatedAlerts, listMonitoringAlerts, listMonitoringCorrelations, saveNotificationChannel, updateMonitoringAlert,
 } from "../services/api";
 
 vi.mock("../services/api", () => ({
   createThresholdRule: vi.fn(),
+  deleteNotificationChannel: vi.fn(),
   deleteThresholdRule: vi.fn(),
+  getAzureHealthIncidents: vi.fn(),
+  getNotificationChannel: vi.fn(),
+  linkCorrelatedAlerts: vi.fn(),
+  listMonitoringCorrelations: vi.fn(),
+  saveNotificationChannel: vi.fn(),
+  testNotificationChannel: vi.fn(),
   evaluateMonitoring: vi.fn(),
   getAzureInventory: vi.fn(),
   getCollectionHealth: vi.fn(),
@@ -104,5 +114,44 @@ describe("Monitoring intelligence", () => {
     expect(screen.getByText(/never stops, deallocates or deletes/)).toBeInTheDocument();
     expect(table.getAllByText("12.5 USD")).toHaveLength(2);
     expect(screen.getByText("Validate ownership.", { exact: false })).toBeInTheDocument();
+  });
+});
+
+describe("Correlation and notifications", () => {
+  it("groups related alerts and links the group to one incident", async () => {
+    const alerts = [
+      { id: "a1", severity: "high", title: "CPU high on web", status: "new", incident_id: null },
+      { id: "a2", severity: "medium", title: "HTTP 5xx increase on web", status: "new", incident_id: null },
+    ];
+    listMonitoringCorrelations.mockResolvedValue([{
+      key: "web", resource_id: "/subscriptions/s/web", resource_name: "web", alert_count: 2,
+      categories: ["cpu_risk", "application_performance"], top_severity: "high", incident_ids: [], alerts,
+      timeline: [{ alert_id: "a1", alert_title: "CPU high on web", kind: "detected", to_status: "new",
+        note: null, created_at: "2026-11-30T10:00:00Z" }],
+    }]);
+    getAzureHealthIncidents.mockResolvedValue({ incidents: [{ id: "inc-1", resource_id: "/subscriptions/s/web", status: "open" }] });
+    linkCorrelatedAlerts.mockResolvedValue({ linked: 2, incident_id: "inc-1" });
+    render(<CorrelatedAlerts subscription="sub" canEdit />);
+    expect(await screen.findByText(/2 alerts · Cpu risk, Application performance/)).toBeInTheDocument();
+    const select = await screen.findByLabelText("Link group to incident");
+    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(2));
+    fireEvent.change(select, { target: { value: "inc-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Link 2 alerts" }));
+    expect(await screen.findByText("2 alerts linked to the incident.")).toBeInTheDocument();
+    expect(linkCorrelatedAlerts).toHaveBeenCalledWith("sub", { alert_ids: ["a1", "a2"], incident_id: "inc-1" });
+  });
+
+  it("saves a webhook channel without echoing the stored URL", async () => {
+    getNotificationChannel.mockResolvedValue({ configured: true, channel_format: "teams", host: "example.webhook.office.com",
+      min_severity: "high", enabled: true, last_status: "delivered", public_link_configured: false });
+    saveNotificationChannel.mockResolvedValue({});
+    render(<NotificationSettings subscription="sub" />);
+    const url = await screen.findByLabelText("Webhook URL");
+    expect(url).toHaveValue("");
+    expect(url).toHaveAttribute("placeholder", "Saved for example.webhook.office.com (leave blank to keep)");
+    fireEvent.change(screen.getByLabelText("Minimum severity"), { target: { value: "medium" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save channel" }));
+    await waitFor(() => expect(saveNotificationChannel).toHaveBeenCalledWith("sub",
+      { channel_format: "teams", min_severity: "medium", enabled: true }));
   });
 });

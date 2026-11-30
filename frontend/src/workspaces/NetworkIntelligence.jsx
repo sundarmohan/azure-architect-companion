@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  checkEffectiveConnectivity,
   classifyObservedIp,
   getAzureInventory,
   getIdentitySignals,
@@ -59,6 +60,105 @@ export function NetworkExposure({ subscription }) {
         : "No exposure findings in the collected configuration."}</p>}
     </>}
   </section>;
+}
+
+const ROUTE_CODES = new Set([
+  "default_route_internet", "route_missing_next_hop", "route_drops_traffic", "nsg_sensitive_internet_inbound",
+  "nsg_broad_internet_inbound", "nsg_internet_inbound", "subnet_without_nsg", "peering_not_connected",
+]);
+const PATH_TYPES = new Set(["microsoft.network/networkinterfaces", "microsoft.compute/virtualmachines"]);
+
+function EffectiveInterface({ item }) {
+  return <div className="account-form intel-detail">
+    <h4 title={item.interface_id}>{item.interface_id.split("/").at(-1)}</h4>
+    <p className="intel-muted">Routes: {displayLabel(item.routes_status)} · Security rules: {displayLabel(item.rules_status)}</p>
+    {item.findings.length > 0 && <ul>{item.findings.map((finding, index) => <li key={`${finding.code}-${index}`}>
+      <SeverityBadge value={finding.severity} /> <strong>{finding.title}</strong> — {finding.detail}</li>)}</ul>}
+    {item.routes.length > 0 && <div className="design-table"><table className="table" aria-label="Effective routes">
+      <thead><tr><th scope="col">Source</th><th scope="col">State</th><th scope="col">Prefixes</th>
+        <th scope="col">Next hop</th></tr></thead>
+      <tbody>{item.routes.map((route, index) => <tr key={index}>
+        <td>{route.source}</td><td>{route.state}</td><td>{route.address_prefixes.join(", ")}</td>
+        <td>{route.next_hop_type}{route.next_hop_addresses.length ? ` (${route.next_hop_addresses.join(", ")})` : ""}</td>
+      </tr>)}</tbody>
+    </table></div>}
+    {item.security_rules.map((group, index) => <details key={index}>
+      <summary>Effective rules from {group.nsg || "NSG"} ({displayLabel(group.association)}, {group.rules.length})</summary>
+      <div className="design-table"><table className="table" aria-label={`Effective rules ${group.nsg || index}`}>
+        <thead><tr><th scope="col">Priority</th><th scope="col">Name</th><th scope="col">Direction</th>
+          <th scope="col">Access</th><th scope="col">Source</th><th scope="col">Ports</th></tr></thead>
+        <tbody>{group.rules.map((rule, position) => <tr key={position}>
+          <td>{rule.priority}</td><td>{rule.name}</td><td>{rule.direction}</td><td>{rule.access}</td>
+          <td>{rule.source}</td><td>{rule.destination_ports}</td></tr>)}</tbody>
+      </table></div>
+    </details>)}
+  </div>;
+}
+
+export function RouteAnalysis({ subscription, canEdit }) {
+  const exposure = useLoad(() => getNetworkExposure(subscription), [subscription]);
+  const inventory = useLoad(() => getAzureInventory(subscription), [subscription]);
+  const [selected, setSelected] = useState("");
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const findings = (exposure.data?.findings || []).filter((item) => ROUTE_CODES.has(item.code));
+  const targets = useMemo(() => (inventory.data?.resources || [])
+    .filter((item) => PATH_TYPES.has(String(item.type || "").toLowerCase()))
+    .sort((left, right) => String(left.name).localeCompare(String(right.name))), [inventory.data]);
+
+  async function check(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setResult(null);
+    try {
+      setResult(await checkEffectiveConnectivity(subscription, selected));
+    } catch (failure) {
+      if (failure.name !== "AbortError") setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <section className="card account-form">
+      <h2>Configured routes and access rules</h2>
+      <p className="intel-muted">Configured intent from saved Azure configuration. It does not prove reachability.</p>
+      <Feedback error={exposure.error} loading={exposure.loading && !exposure.data} />
+      {exposure.data && (findings.length ? <div className="design-table"><table className="table" aria-label="Route and access findings">
+        <thead><tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col">Resource</th></tr></thead>
+        <tbody>{findings.map((item) => <tr key={item.id}>
+          <td><SeverityBadge value={item.severity} /></td>
+          <td>{item.title}<div className="intel-muted">{item.detail}</div></td>
+          <td title={item.resource_id}>{item.resource_name}</td>
+        </tr>)}</tbody>
+      </table></div> : <p>No route or access-rule issues in the collected configuration.</p>)}
+    </section>
+    <section className="card account-form">
+      <h2>Effective routes and security rules</h2>
+      <p className="intel-muted">Azure computes the routes and NSG rules it actually applies to a network interface.
+        This is read-only and needs effective-route and effective-NSG read permission (for example Network Contributor).
+        Results are not stored.</p>
+      <Feedback error={inventory.error || error} loading={inventory.loading && !inventory.data} />
+      {canEdit ? <form className="intel-filters" onSubmit={check}>
+        <label>Network interface or VM<select value={selected} required onChange={(event) => setSelected(event.target.value)}>
+          <option value="">Select a resource</option>
+          {targets.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.type.split("/").at(-1)}</option>)}
+        </select></label>
+        <div className="actions"><button type="submit" disabled={busy || !selected}>
+          {busy ? "Checking…" : "Check effective routes and rules"}</button></div>
+      </form> : <p>Editors and administrators can run the effective connectivity check.</p>}
+      {result && <>
+        <p role="status"><span className={`status-badge ${result.status === "synced" ? "good" : "warn"}`}>
+          {displayLabel(result.status)}</span> Verified by Azure for the selected interface. Lines and rules still do not
+          prove that traffic is flowing.</p>
+        {result.interfaces.map((item) => <EffectiveInterface key={item.interface_id} item={item} />)}
+        {!result.interfaces.length && <p>Azure did not return effective connectivity for this resource.</p>}
+        <ul className="intel-muted">{result.limitations.map((line) => <li key={line}>{line}</li>)}</ul>
+      </>}
+    </section>
+  </>;
 }
 
 function Timeline({ rows }) {

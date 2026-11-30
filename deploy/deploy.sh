@@ -28,6 +28,8 @@ migration_plan() {
         # The previous image runs "alembic upgrade head" at startup and cannot start
         # on a revision it does not know, so rollback downgrades to 0036 first.
         "0036_azure_collection_state>0039_monitoring_intel") echo "0036_azure_collection_state" ;;
+        # 0040 adds one table and two nullable alert columns.
+        "0039_monitoring_intel>0040_monitoring_notify") echo "0039_monitoring_intel" ;;
         *) return 1 ;;
     esac
 }
