@@ -25,7 +25,7 @@ This tracker reconciles `PROJECT_REQUIREMENTS.md` and the engine specifications 
 
 Discovery results are now separated from architecture definitions. A discovery request creates durable evidence and a preview; it does not alter the design. Users must explicitly select and import resources. This closes the immediate conflict with the Architecture Designer requirements while retaining the current Azure inventory and connection services.
 
-Tests are not run locally. They run in GitHub Actions (`.github/workflows/docker-deploy.yml`) against PostgreSQL 16, which runs the full backend suite, the frontend suite and build, and the Alembic chain check. Last green runs: `46413731621` and `46414147658` on `e361d30` (backend, frontend, image build). Alembic has a single head, `0039_monitoring_intel`. Production remains at `0036_azure_collection_state` on release `dc3d1cc`. See `deploy/PRODUCTION_DATABASE_MIGRATION.md`.
+Tests are not run locally. They run in GitHub Actions (`.github/workflows/docker-deploy.yml`) against PostgreSQL 16, which runs the full backend suite, the frontend suite and build, and the Alembic chain check. Latest green run: `46429186104` on `08c1b36`. It passed the backend suite (including the new DB-backed alert lifecycle and concurrency tests), the frontend tests and build, the Alembic round trip 0036 → 0039 → 0036 → 0039, and the deploy script syntax and shellcheck. Alembic has a single head, `0039_monitoring_intel`. Production remains at `0036_azure_collection_state` on release `dc3d1cc`. See `deploy/PRODUCTION_DATABASE_MIGRATION.md`.
 
 ## Infrastructure Monitoring & Network Intelligence (MONITORNETWORK.md)
 
