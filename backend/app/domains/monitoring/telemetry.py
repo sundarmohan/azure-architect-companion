@@ -21,29 +21,58 @@ ARM_RESOURCE_ID = re.compile(
 )
 PLATFORM_METRICS = {
     "microsoft.compute/virtualmachines": {
-        "Average": ("Percentage CPU", "Available Memory Bytes"),
-        "Total": ("Network In Total", "Network Out Total"),
+        "Average": ("Percentage CPU", "Available Memory Bytes", "Disk Read Operations/Sec",
+                    "Disk Write Operations/Sec", "VmAvailabilityMetric"),
+        "Total": ("Network In Total", "Network Out Total", "Disk Read Bytes", "Disk Write Bytes"),
     },
-    "microsoft.web/sites": {"Total": ("Requests", "Http5xx")},
+    "microsoft.web/sites": {"Total": ("Requests", "Http5xx", "Http4xx", "BytesReceived", "BytesSent"),
+                            "Average": ("HttpResponseTime",)},
     "microsoft.web/serverfarms": {"Average": ("CpuPercentage", "MemoryPercentage")},
-    "microsoft.storage/storageaccounts": {"Average": ("UsedCapacity",), "Total": ("Ingress", "Egress")},
-    "microsoft.sql/servers/databases": {"Average": ("cpu_percent", "storage_percent")},
+    "microsoft.storage/storageaccounts": {"Average": ("UsedCapacity", "SuccessE2ELatency", "Availability"),
+                                          "Total": ("Ingress", "Egress", "Transactions")},
+    "microsoft.sql/servers/databases": {
+        "Average": ("cpu_percent", "storage_percent", "dtu_consumption_percent", "log_write_percent",
+                    "physical_data_read_percent"),
+        "Total": ("connection_successful", "connection_failed"),
+    },
+    "microsoft.dbforpostgresql/flexibleservers": {
+        "Average": ("cpu_percent", "memory_percent", "storage_percent", "active_connections"),
+        "Total": ("connections_failed",),
+    },
+    "microsoft.dbformysql/flexibleservers": {
+        "Average": ("cpu_percent", "memory_percent", "storage_percent", "active_connections"),
+        "Total": ("aborted_connections",),
+    },
+    "microsoft.app/containerapps": {"Average": ("UsageNanoCores", "WorkingSetBytes", "Replicas"),
+                                    "Total": ("Requests", "RestartCount")},
     "microsoft.network/natgateways": {"Total": ("ByteCount",)},
     "microsoft.network/publicipaddresses": {"Total": ("ByteCount",)},
+    "microsoft.network/loadbalancers": {"Total": ("ByteCount",), "Average": ("VipAvailability",)},
     "microsoft.network/azurefirewalls": {"Average": ("Throughput", "SNATPortUtilization")},
-    "microsoft.network/applicationgateways": {"Average": ("Throughput",), "Total": ("FailedRequests",)},
+    "microsoft.network/applicationgateways": {"Average": ("Throughput",), "Total": ("FailedRequests", "TotalRequests")},
 }
+THROTTLE_RETRY_LIMIT_SECONDS = 5
 
 
 async def request_json(http, semaphore, url, params, headers):
     try:
-        async with semaphore:
-            response = await http.get(url, params=params, headers=headers, follow_redirects=False)
+        for attempt in range(2):
+            async with semaphore:
+                response = await http.get(url, params=params, headers=headers, follow_redirects=False)
+            if response.status_code != 429 or attempt:
+                break
+            # Respect provider throttling with one bounded retry; persistent throttling is reported.
+            try:
+                delay = float(response.headers.get("Retry-After", "2"))
+            except ValueError:
+                delay = 2.0
+            await asyncio.sleep(min(max(delay, 0.5), THROTTLE_RETRY_LIMIT_SECONDS))
         if response.status_code != 200:
             return {
                 401: "authentication_failure",
                 403: "permission_failure",
                 404: "unsupported",
+                429: "throttled",
             }.get(response.status_code, "provider_error"), {}
         payload = response.json()
         if isinstance(payload, dict):
@@ -54,7 +83,7 @@ async def request_json(http, semaphore, url, params, headers):
 
 
 def summarize_states(states):
-    failures = set(states) & {"authentication_failure", "permission_failure", "provider_error"}
+    failures = set(states) & {"authentication_failure", "permission_failure", "provider_error", "throttled"}
     if not failures:
         return "synced"
     if "synced" in states or len(failures) > 1:
@@ -212,11 +241,15 @@ async def collect_resource(resource, http, semaphore, headers, timespan, collect
     if health_status == "synced" and not health:
         health_status = "no_data"
 
-    metrics, metric_states = [], []
+    metrics, metric_states, missing_metrics = [], [], []
     for (aggregation, names), (state, payload) in zip(supported_profiles.items(), responses):
         if state == "synced":
             parsed, state = metrics_for_request(payload, names, aggregation, collected_at)
             metrics.extend(parsed)
+            if state in {"synced", "no_data"}:
+                returned = {metric["name"] for metric in parsed}
+                missing_metrics.extend({"name": name, "aggregation": aggregation.lower()}
+                                       for name in names if name not in returned)
         metric_states.append(state)
     if not metric_states:
         metric_states.append(definition_status if definition_status != "synced" else "unsupported")
@@ -224,7 +257,8 @@ async def collect_resource(resource, http, semaphore, headers, timespan, collect
     if metrics_status == "synced" and not metrics:
         metrics_status = "no_data" if "no_data" in metric_states else "unsupported"
     return dict(row, health=health, health_status=health_status,
-                metrics_status=metrics_status, metrics=metrics), [health_status, *metric_states]
+                metrics_status=metrics_status, metrics=metrics,
+                missing_metrics=missing_metrics), [health_status, *metric_states]
 
 
 async def collect_telemetry(resources, http, headers):

@@ -52,12 +52,24 @@ def test_active_architecture_sync_uses_client_inventory_and_maps_azure_relations
         architecture_id = architecture["id"]
         design_subscription = client.post(f"/api/architectures/{architecture_id}/subscriptions", headers=headers,
             json={"name": "Azure", "subscription_id": subscription}).json()
-        synced = client.post(f"/api/architectures/{architecture_id}/discover-resources", headers=headers,
+        discovered = client.post(f"/api/architectures/{architecture_id}/discover-resources", headers=headers,
             json={"subscription_id": design_subscription["id"]})
 
-        assert synced.status_code == 200, synced.text
-        assert synced.json()["success"] is True
-        assert synced.json()["resources_created"] == 4
+        assert discovered.status_code == 200, discovered.text
+        assert discovered.json()["success"] is True
+        assert discovered.json()["resources_created"] == 0
+        preview = client.get(
+            f"/api/architectures/{architecture_id}/discovery-jobs/{discovered.json()['job_id']}",
+            headers=headers,
+        )
+        assert preview.status_code == 200, preview.text
+        imported = client.post(
+            f"/api/architectures/{architecture_id}/discovery-jobs/{discovered.json()['job_id']}/import",
+            headers=headers,
+            json={"resource_ids": [item["id"] for item in preview.json()["resources"]]},
+        )
+        assert imported.status_code == 200, imported.text
+        assert imported.json()["resources_created"] == 4
         relationships = client.get(f"/api/architectures/{architecture_id}/relationships", headers=headers).json()
         resources = client.get(f"/api/architectures/{architecture_id}/resources", headers=headers).json()
         by_type = {row["resource_type"]: row for row in resources}

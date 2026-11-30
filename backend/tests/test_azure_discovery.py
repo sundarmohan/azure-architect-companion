@@ -189,7 +189,7 @@ def test_adapter_normalizes_supported_and_unsupported_resource_types():
     assert unsupported is None
 
 
-def test_discovery_success_duplicate_safety_and_hierarchy(monkeypatch):
+def test_discovery_preview_requires_explicit_selective_import(monkeypatch):
     monkeypatch.setattr(
         "app.domains.architecture.routes.AzureResourceDiscoveryAdapter",
         _FakeAdapterSuccess,
@@ -213,11 +213,12 @@ def test_discovery_success_duplicate_safety_and_hierarchy(monkeypatch):
         assert payload["success"] is True
         assert payload["connection_state"] == "configured_connected"
         assert payload["discovered_subscription_name"] == "Discovered Subscription"
-        assert payload["resource_groups_created"] == 1
-        assert payload["resources_created"] == 7
-        assert payload["relationships_created"] == 4
+        assert payload["resource_groups_created"] == 0
+        assert payload["resources_created"] == 0
         assert payload["unsupported_resources"] == 1
         assert len(payload["normalized_resources"]) == 7
+        assert payload["job_id"]
+        assert payload["snapshot_id"]
 
         subscriptions = client.get(f"/api/architectures/{architecture['id']}/subscriptions")
         assert subscriptions.status_code == 200
@@ -226,39 +227,36 @@ def test_discovery_success_duplicate_safety_and_hierarchy(monkeypatch):
         )
         assert persisted_subscription["name"] == "Discovered Subscription"
         assert persisted_subscription["properties"]["discovered_subscription_state"] == "Enabled"
-        assert persisted_subscription["properties"].get("discovery_last_sync_at")
+        assert persisted_subscription["properties"].get("discovery_last_collected_at")
 
         resources_first = client.get(f"/api/architectures/{architecture['id']}/resources")
         assert resources_first.status_code == 200
-        assert len(resources_first.json()) == 7
+        assert resources_first.json() == []
 
-        second = client.post(
-            f"/api/architectures/{architecture['id']}/discover-resources",
-            json={"subscription_id": subscription["id"]},
+        history = client.get(f"/api/architectures/{architecture['id']}/discovery-jobs")
+        assert history.status_code == 200
+        assert history.json()[0]["resources_discovered"] == 7
+        preview = client.get(
+            f"/api/architectures/{architecture['id']}/discovery-jobs/{payload['job_id']}"
         )
-        assert second.status_code == 200
-        payload_second = second.json()
-        assert payload_second["success"] is True
-        assert payload_second["resources_created"] == 0
-        assert payload_second["resources_updated"] >= 3
+        assert preview.status_code == 200
+        preview_items = preview.json()["resources"]
+        selected = [item for item in preview_items if item["resource_type"] in {"vnet", "subnet"}]
+        imported = client.post(
+            f"/api/architectures/{architecture['id']}/discovery-jobs/{payload['job_id']}/import",
+            json={"resource_ids": [item["id"] for item in selected]},
+        )
+        assert imported.status_code == 200
+        assert imported.json()["resources_created"] == 2
 
         resources_second = client.get(f"/api/architectures/{architecture['id']}/resources")
         assert resources_second.status_code == 200
         items = resources_second.json()
-        assert len(items) == 7
+        assert len(items) == 2
 
         vnet = next(item for item in items if item["resource_type"] == "vnet")
         subnet = next(item for item in items if item["resource_type"] == "subnet")
         assert subnet["parent_resource_id"] == vnet["id"]
-        by_type = {item["resource_type"]: item for item in items}
-        relationships = client.get(f"/api/architectures/{architecture['id']}/relationships").json()
-        relationship_types = {
-            (item["source_resource_id"], item["target_resource_id"], item["relationship_type"])
-            for item in relationships
-        }
-        assert (by_type["appservice"]["id"], by_type["appserviceplan"]["id"], "hosted_on") in relationship_types
-        assert (by_type["subnet"]["id"], by_type["privateendpoint"]["id"], "contains") in relationship_types
-        assert (by_type["privateendpoint"]["id"], by_type["storage"]["id"], "private_link") in relationship_types
 
         cleanup = client.delete(f"/api/architectures/{architecture['id']}")
         assert cleanup.status_code == 204
@@ -283,6 +281,10 @@ def test_discovery_empty_subscription(monkeypatch):
         assert payload["success"] is True
         assert payload["resource_groups_discovered"] == 0
         assert payload["resources_discovered"] == 0
+
+        resources = client.get(f"/api/architectures/{architecture['id']}/resources")
+        assert resources.status_code == 200
+        assert resources.json() == []
 
         cleanup = client.delete(f"/api/architectures/{architecture['id']}")
         assert cleanup.status_code == 204

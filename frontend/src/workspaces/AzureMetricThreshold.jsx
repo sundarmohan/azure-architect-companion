@@ -11,6 +11,7 @@ export default function AzureMetricThreshold({ subscription, canManage }) {
   const [selectedKey, setSelectedKey] = useState("");
   const [direction, setDirection] = useState("above");
   const [limit, setLimit] = useState("");
+  const [consecutiveSamples, setConsecutiveSamples] = useState("1");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -19,6 +20,7 @@ export default function AzureMetricThreshold({ subscription, canManage }) {
     let active = true;
     setWorkspace(null);
     setError("");
+    setConsecutiveSamples("1");
     getAzureMetricThreshold(subscription).then((data) => {
       if (!active) return;
       setWorkspace(data);
@@ -26,6 +28,7 @@ export default function AzureMetricThreshold({ subscription, canManage }) {
         setSelectedKey(choiceKey(data.threshold));
         setDirection(data.threshold.direction);
         setLimit(String(data.threshold.limit));
+        setConsecutiveSamples(String(data.threshold.consecutive_samples ?? 1));
       } else if (data.choices.length) {
         setSelectedKey(choiceKey(data.choices[0]));
       }
@@ -51,6 +54,7 @@ export default function AzureMetricThreshold({ subscription, canManage }) {
         aggregation: selected.aggregation,
         direction,
         limit: Number(limit),
+        consecutive_samples: Number(consecutiveSamples),
       });
       setWorkspace(saved);
       setFeedback("Metric threshold saved.");
@@ -69,14 +73,16 @@ export default function AzureMetricThreshold({ subscription, canManage }) {
     {feedback && <p role="status">{feedback}</p>}
     {!workspace && !error && <p role="status">Loading metric threshold…</p>}
     {workspace && workspace.choices.length === 0 && <p>Refresh Monitoring to collect a supported metric before configuring a threshold.</p>}
-    {workspace && workspace.choices.length > 0 && <>
+    {workspace && <>
       {workspace.threshold && assessment && <dl className="design-meta">
         <div><dt>Evaluation</dt><dd>{displayLabel(assessment.status)}</dd></div>
         <div><dt>Latest value</dt><dd>{assessment.value ?? "Unavailable"}{workspace.threshold.unit ? ` ${workspace.threshold.unit}` : ""}</dd></div>
         <div><dt>Sample</dt><dd>{assessment.sample_at ? snapshotTime(assessment.sample_at) : "Unavailable"}</dd></div>
         <div><dt>Evidence freshness</dt><dd>{assessment.freshness ? displayLabel(assessment.freshness) : "Unavailable"}</dd></div>
+        {assessment.breach_streak != null && <div><dt>Consecutive breaches</dt>
+          <dd>{assessment.breach_streak} of {workspace.threshold.consecutive_samples ?? 1} required</dd></div>}
       </dl>}
-      {canManage ? <form onSubmit={save}>
+      {canManage && workspace.choices.length > 0 ? <form onSubmit={save}>
         <fieldset disabled={busy}>
           <label>Saved metric<select value={selectedKey} required onChange={(event) => setSelectedKey(event.target.value)}>
             {workspace.choices.map((choice) => <option key={choiceKey(choice)} value={choiceKey(choice)}>
@@ -88,9 +94,11 @@ export default function AzureMetricThreshold({ subscription, canManage }) {
           </select></label>
           <label>Limit{selected?.unit ? ` (${selected.unit})` : ""}<input type="number" step="any" required value={limit}
             onChange={(event) => setLimit(event.target.value)} /></label>
+          <label>Consecutive hourly samples<input type="number" min="1" max="24" step="1" required
+            value={consecutiveSamples} onChange={(event) => setConsecutiveSamples(event.target.value)} /></label>
           <div><button type="submit">{busy ? "Saving…" : "Save threshold"}</button></div>
         </fieldset>
-      </form> : !workspace.threshold && <p>A client administrator can configure this threshold.</p>}
+      </form> : !canManage && !workspace.threshold && <p>A client administrator can configure this threshold.</p>}
     </>}
   </section>;
 }

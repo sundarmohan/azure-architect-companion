@@ -1,11 +1,15 @@
 from datetime import datetime, timezone
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import and_, exists, select
+from sqlalchemy import and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.domains.access.routes import get_db
 from app.domains.access.models import AzureInventorySnapshot
-from app.domains.architecture.models import Architecture, ArchitectureResource, ArchitectureRelationship, AzureSubscription, AzureResourceGroup, ArchitectureDependency
+from app.domains.architecture.models import (
+    Architecture, ArchitectureResource, ArchitectureRelationship, AzureSubscription,
+    AzureResourceGroup, ArchitectureDependency, AzureDiscoveryJob,
+    AzureDiscoverySnapshot, AzureDiscoveredResourceRecord,
+)
 from app.domains.architecture.catalog import (
     AZURE_RESOURCE_CATALOG,
     CATALOG_BY_RESOURCE_TYPE,
@@ -54,7 +58,8 @@ from app.domains.architecture.schemas import (
     RelationshipCreate, RelationshipRead, SubscriptionCreate, SubscriptionRead,
     ResourceGroupCreate, ResourceGroupRead, ResourceGroupUpdate, DependencyRead,
     RelationshipValidationRead, RelationshipValidationRequest,
-    AzureDiscoveryRead, AzureDiscoveryRequest,
+    AzureDiscoveryRead, AzureDiscoveryRequest, AzureDiscoveryJobRead,
+    AzureDiscoveryPreviewRead, AzureDiscoveryPreviewResource, AzureDiscoveryImportRequest,
 )
 
 router = APIRouter()
@@ -528,17 +533,25 @@ async def discover_azure_resources(
     if subscription.architecture_id != architecture_id:
         raise HTTPException(status_code=400, detail="Subscription must belong to the architecture")
 
-    if not subscription.subscription_id:
+    client_id = db.info.get("client_id")
+
+    async def failed_result(connection_state: str, message: str) -> AzureDiscoveryRead:
+        job = AzureDiscoveryJob(
+            client_id=client_id, architecture_id=architecture_id, subscription_id=subscription.id,
+            status="failed", connection_state=connection_state, message=message,
+            completed_at=datetime.now(timezone.utc),
+        )
+        db.add(job)
+        await db.commit()
         return AzureDiscoveryRead(
-            success=False,
-            connection_state="not_configured",
-            message="Selected subscription is missing Azure subscription_id",
-            architecture_id=architecture_id,
-            subscription_id=subscription.id,
+            success=False, connection_state=connection_state, message=message,
+            architecture_id=architecture_id, subscription_id=subscription.id, job_id=job.id,
         )
 
+    if not subscription.subscription_id:
+        return await failed_result("not_configured", "Selected subscription is missing Azure subscription_id")
+
     adapter = AzureResourceDiscoveryAdapter()
-    client_id = db.info.get("client_id")
     retained_inventory = False
     if client_id is None:
         # The isolated legacy test application has no client workspace. Production
@@ -548,17 +561,13 @@ async def discover_azure_resources(
         try:
             external_subscription_id = UUID(subscription.subscription_id)
         except ValueError:
-            return AzureDiscoveryRead(
-                success=False, connection_state="configuration_error",
-                message="The architecture subscription ID is not a valid Azure subscription identifier.",
-                architecture_id=architecture_id, subscription_id=subscription.id,
+            return await failed_result(
+                "configuration_error", "The architecture subscription ID is not a valid Azure subscription identifier."
             )
         snapshot = await db.get(AzureInventorySnapshot, (client_id, external_subscription_id))
         if snapshot is None or snapshot.last_success_at is None:
-            return AzureDiscoveryRead(
-                success=False, connection_state="inventory_required",
-                message="Refresh Azure Inventory before synchronizing this architecture.",
-                architecture_id=architecture_id, subscription_id=subscription.id,
+            return await failed_result(
+                "inventory_required", "Refresh Azure Inventory before creating a discovery preview."
             )
         normalized_resources = []
         normalized_ids = set()
@@ -623,24 +632,10 @@ async def discover_azure_resources(
         retained_inventory = snapshot.status != "synced"
 
     if not discovered.get("success"):
-        return AzureDiscoveryRead(
-            success=False,
-            connection_state=str(discovered.get("connection_state") or "azure_api_failure"),
-            message=str(discovered.get("error") or "Azure discovery failed"),
-            architecture_id=architecture_id,
-            subscription_id=subscription.id,
+        return await failed_result(
+            str(discovered.get("connection_state") or "azure_api_failure"),
+            str(discovered.get("error") or "Azure discovery failed"),
         )
-
-    service = AzureResourceDiscoveryService()
-    summary = await service.sync_discovered_resources(
-        architecture_id=architecture_id,
-        subscription=subscription,
-        discovered=discovered,
-        db=db,
-        resource_model=ArchitectureResource,
-        resource_group_model=AzureResourceGroup,
-        relationship_model=ArchitectureRelationship,
-    )
 
     discovered_subscription = discovered.get("subscription") if isinstance(discovered.get("subscription"), dict) else {}
     discovered_subscription_id = str(discovered_subscription.get("id") or "").strip() or None
@@ -652,39 +647,162 @@ async def discover_azure_resources(
     if discovered_subscription_name:
         subscription.name = discovered_subscription_name
     props = dict(subscription.properties) if isinstance(subscription.properties, dict) else {}
-    props.update(
-        {
-            "discovery_last_sync_at": datetime.now(timezone.utc).isoformat(),
-            "discovered_subscription_state": discovered_subscription_state,
-        }
-    )
+    now = datetime.now(timezone.utc)
+    props.update({"discovery_last_collected_at": now.isoformat(), "discovered_subscription_state": discovered_subscription_state})
     subscription.properties = props
+    job = AzureDiscoveryJob(
+        client_id=client_id, architecture_id=architecture_id, subscription_id=subscription.id,
+        status="completed", connection_state=str(discovered.get("connection_state") or "configured_connected"),
+        message=("Preview created from retained inventory; refresh Azure Inventory for current evidence."
+                 if retained_inventory else "Discovery preview is ready for import."), completed_at=now,
+    )
+    db.add(job)
+    await db.flush()
+    snapshot_record = AzureDiscoverySnapshot(
+        job_id=job.id, resource_groups=discovered.get("resource_groups") or [],
+        relationships=discovered.get("relationships") or [],
+        source_metadata={
+            "unsupported_resources": int(discovered.get("unsupported_resources") or 0),
+            "skipped_without_group": int(discovered.get("skipped_without_group") or 0),
+            "subscription": discovered_subscription,
+        },
+    )
+    db.add(snapshot_record)
+    await db.flush()
+    records = []
+    for item in discovered.get("resources") or []:
+        azure_id = str(item.get("azure_resource_id") or "").strip()
+        if not azure_id:
+            continue
+        records.append(AzureDiscoveredResourceRecord(
+            snapshot_id=snapshot_record.id, azure_resource_id=azure_id,
+            resource_type=str(item.get("resource_type") or ""), name=str(item.get("name") or ""),
+            resource_group_name=item.get("resource_group_name"), payload=item,
+        ))
+    db.add_all(records)
     await db.commit()
     await db.refresh(subscription)
 
     return AzureDiscoveryRead(
         success=True,
-        connection_state="configured_connected",
-        message=("Architecture synchronized from retained inventory; refresh Azure Inventory for current evidence."
-                 if retained_inventory else "Architecture synchronized from the latest complete Azure Inventory."),
+        connection_state=job.connection_state,
+        message=job.message,
         architecture_id=architecture_id,
         subscription_id=subscription.id,
+        job_id=job.id,
+        snapshot_id=snapshot_record.id,
         discovered_subscription_id=discovered_subscription_id,
         discovered_subscription_name=discovered_subscription_name,
         discovered_subscription_state=discovered_subscription_state,
-        resource_groups_discovered=summary["resource_groups_discovered"],
-        resources_discovered=summary["resources_discovered"],
-        resource_groups_created=summary["resource_groups_created"],
-        resource_groups_updated=summary["resource_groups_updated"],
-        resources_created=summary["resources_created"],
-        resources_updated=summary["resources_updated"],
-        hierarchy_links_updated=summary["hierarchy_links_updated"],
-        relationships_created=summary["relationships_created"],
-        relationships_updated=summary["relationships_updated"],
-        unresolved_relationships=summary["unresolved_relationships"],
-        unsupported_resources=summary["unsupported_resources"],
-        skipped_without_group=summary["skipped_without_group"],
-        normalized_resources=summary["normalized_resources"],
+        resource_groups_discovered=len(discovered.get("resource_groups") or []),
+        resources_discovered=len(records),
+        unsupported_resources=int(discovered.get("unsupported_resources") or 0),
+        skipped_without_group=int(discovered.get("skipped_without_group") or 0),
+        normalized_resources=[{
+            "azure_resource_id": row.azure_resource_id, "resource_type": row.resource_type,
+            "name": row.name, "resource_group_name": row.resource_group_name,
+            "parent_azure_resource_id": row.payload.get("parent_azure_resource_id"), "action": "preview",
+        } for row in records],
+    )
+
+
+async def discovery_job_read(db: AsyncSession, job: AzureDiscoveryJob) -> AzureDiscoveryJobRead:
+    snapshot = await db.scalar(select(AzureDiscoverySnapshot).where(AzureDiscoverySnapshot.job_id == job.id))
+    count = 0
+    if snapshot:
+        count = await db.scalar(select(func.count()).select_from(AzureDiscoveredResourceRecord).where(
+            AzureDiscoveredResourceRecord.snapshot_id == snapshot.id
+        )) or 0
+    return AzureDiscoveryJobRead(
+        id=job.id, architecture_id=job.architecture_id, subscription_id=job.subscription_id,
+        status=job.status, connection_state=job.connection_state, message=job.message,
+        created_at=job.created_at, completed_at=job.completed_at,
+        snapshot_id=snapshot.id if snapshot else None, resources_discovered=count,
+    )
+
+
+@router.get("/{architecture_id}/discovery-jobs", response_model=list[AzureDiscoveryJobRead])
+async def list_discovery_jobs(architecture_id: UUID, db: AsyncSession = Depends(get_db)):
+    await get_architecture_or_404(db, architecture_id)
+    jobs = (await db.scalars(select(AzureDiscoveryJob).where(
+        AzureDiscoveryJob.architecture_id == architecture_id,
+        AzureDiscoveryJob.client_id == db.info.get("client_id"),
+    ).order_by(AzureDiscoveryJob.created_at.desc()))).all()
+    return [await discovery_job_read(db, job) for job in jobs]
+
+
+@router.get("/{architecture_id}/discovery-jobs/{job_id}", response_model=AzureDiscoveryPreviewRead)
+async def get_discovery_preview(architecture_id: UUID, job_id: UUID, db: AsyncSession = Depends(get_db)):
+    await get_architecture_or_404(db, architecture_id)
+    job = await db.scalar(select(AzureDiscoveryJob).where(
+        AzureDiscoveryJob.id == job_id, AzureDiscoveryJob.architecture_id == architecture_id,
+        AzureDiscoveryJob.client_id == db.info.get("client_id"),
+    ))
+    if not job:
+        raise HTTPException(404, "Discovery job not found")
+    snapshot = await db.scalar(select(AzureDiscoverySnapshot).where(AzureDiscoverySnapshot.job_id == job.id))
+    rows = [] if not snapshot else (await db.scalars(select(AzureDiscoveredResourceRecord).where(
+        AzureDiscoveredResourceRecord.snapshot_id == snapshot.id
+    ).order_by(AzureDiscoveredResourceRecord.name))).all()
+    return AzureDiscoveryPreviewRead(
+        job=await discovery_job_read(db, job),
+        resources=[AzureDiscoveryPreviewResource(
+            id=row.id, azure_resource_id=row.azure_resource_id, resource_type=row.resource_type,
+            name=row.name, resource_group_name=row.resource_group_name,
+        ) for row in rows],
+    )
+
+
+@router.post("/{architecture_id}/discovery-jobs/{job_id}/retry", response_model=AzureDiscoveryRead)
+async def retry_discovery(architecture_id: UUID, job_id: UUID, db: AsyncSession = Depends(get_db)):
+    await get_architecture_or_404(db, architecture_id)
+    job = await db.scalar(select(AzureDiscoveryJob).where(
+        AzureDiscoveryJob.id == job_id, AzureDiscoveryJob.architecture_id == architecture_id,
+        AzureDiscoveryJob.client_id == db.info.get("client_id"),
+    ))
+    if not job:
+        raise HTTPException(404, "Discovery job not found")
+    return await discover_azure_resources(architecture_id, AzureDiscoveryRequest(subscription_id=job.subscription_id), db)
+
+
+@router.post("/{architecture_id}/discovery-jobs/{job_id}/import", response_model=AzureDiscoveryRead)
+async def import_discovered_resources(
+    architecture_id: UUID, job_id: UUID, payload: AzureDiscoveryImportRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    await get_architecture_or_404(db, architecture_id)
+    job = await db.scalar(select(AzureDiscoveryJob).where(
+        AzureDiscoveryJob.id == job_id, AzureDiscoveryJob.architecture_id == architecture_id,
+        AzureDiscoveryJob.client_id == db.info.get("client_id"), AzureDiscoveryJob.status == "completed",
+    ))
+    if not job:
+        raise HTTPException(404, "Completed discovery job not found")
+    snapshot = await db.scalar(select(AzureDiscoverySnapshot).where(AzureDiscoverySnapshot.job_id == job.id))
+    selected = [] if not snapshot else (await db.scalars(select(AzureDiscoveredResourceRecord).where(
+        AzureDiscoveredResourceRecord.snapshot_id == snapshot.id,
+        AzureDiscoveredResourceRecord.id.in_(set(payload.resource_ids)),
+    ))).all()
+    if len(selected) != len(set(payload.resource_ids)):
+        raise HTTPException(400, "Every selected resource must belong to this discovery preview")
+    selected_azure_ids = {row.azure_resource_id.casefold() for row in selected}
+    discovered = {
+        "success": True, "resource_groups": snapshot.resource_groups,
+        "resources": [row.payload for row in selected],
+        "relationships": [item for item in snapshot.relationships if
+            str(item.get("source_azure_resource_id") or "").casefold() in selected_azure_ids and
+            str(item.get("target_azure_resource_id") or "").casefold() in selected_azure_ids],
+        **snapshot.source_metadata,
+    }
+    subscription = await db.get(AzureSubscription, job.subscription_id)
+    summary = await AzureResourceDiscoveryService().sync_discovered_resources(
+        architecture_id=architecture_id, subscription=subscription, discovered=discovered, db=db,
+        resource_model=ArchitectureResource, resource_group_model=AzureResourceGroup,
+        relationship_model=ArchitectureRelationship,
+    )
+    return AzureDiscoveryRead(
+        success=True, connection_state=job.connection_state, message="Selected resources imported into the architecture.",
+        architecture_id=architecture_id, subscription_id=job.subscription_id, job_id=job.id,
+        snapshot_id=snapshot.id, **summary,
     )
 
 

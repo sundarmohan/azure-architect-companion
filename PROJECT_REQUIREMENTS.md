@@ -1,384 +1,581 @@
-MonitorAI V2.2 — Updated product requirements
-1. Product vision
-Build a centralized, multi-client Azure Infrastructure Management and Cybersecurity Platform.
+# MonitorAI V2.2 — Master Product Architecture & Development Requirements
 
-The application should function as an intelligent:
-- Infrastructure Manager
-- Cloud Architect
-- Network Manager
-- Cybersecurity Specialist
-- Ethical Security Assessment Platform
-- Compliance Officer
-- DevOps / DevSecOps Manager
-The platform must collect, monitor, analyze, detect, assess, alert, recommend, report and track.
+## Product Vision
 
-Intelligence approach: Deterministic rules, thresholds, statistical baselines, event correlation, evidence-based risk scoring and recommendations. No external generative AI API dependency.
+Build MonitorAI as a lightweight, multi-client cloud infrastructure management, monitoring and cybersecurity platform.
 
-Initial operating boundary: Read-only infrastructure management and advisory workflows. No automatic remediation or infrastructure deployment.
-2. Product modules
-#	Module	Functional requirements
-1	Overview Dashboard	Consolidated client health, security, compliance, incidents and risks
-2	Architecture Designer	Design, edit, duplicate, version, validate, approve and manage architecture
-3	Azure Cloud Management	Connections, subscriptions, resource discovery and inventory
-4	Infrastructure Monitoring	Availability, performance, metrics, capacity and health
-5	Network Intelligence	Network topology, traffic, DNS, routing, NSG, firewall and exposure
-6	Cybersecurity Engine	Security posture, misconfigurations, threats, IAM and exposure
-7	Ethical Hacking Engine	Authorized security assessments and penetration-testing workflows
-8	Vulnerability Management	Scanner findings, prioritization, remediation and retesting
-9	Threat Detection	Suspicious activity, event correlation and investigation
-10	DevSecOps	Repository, dependency, container and CI/CD security
-11	Compliance Engine	HIPAA, SOC 2, ISO 27001 and PCI DSS
-12	Alerts & Incidents	Alert management, investigations, RCA and notifications
-13	Cost Management	Azure cost analysis, budgets and optimization
-14	Backup & DR	Backup monitoring, recovery readiness and restore evidence
-15	Reports	Technical, security, compliance and executive reports
-16	Administration	Clients, users, RBAC, integrations, policies and settings
+The ultimate objective is to make MonitorAI proactive: it should continuously understand connected infrastructure, identify operational and security risks, detect unusual activity, predict potential problems, recommend practical actions and help the IT team act before issues become incidents.
 
-3. Architecture Designer — detailed requirements
-This is a complete architecture management module, not just a visual drawing tool.
-- Create, edit, duplicate, archive and delete designs.
-- Organize designs by client, project and environment.
-- Azure resource catalog with categories and resource-specific properties.
-- Drag and drop resources onto the canvas.
-- Configure resource properties through structured panels.
-- Create relationships and dependencies between resources.
-- Save and reopen designs.
-- Maintain version history and revision descriptions.
-- Compare revisions and restore earlier versions.
-- Validate configurations and relationships.
-- Display actionable design findings.
-- Estimate Azure costs with assumptions.
-- Generate Terraform for supported Azure resources.
-- Export Ansible playbooks for reusable OS and application baseline configuration
-  on IT-managed hosts. The initial export supports declared packages and service
-  state, with an inventory group to map to approved hosts outside MonitorAI.
-- Terraform describes Azure infrastructure. Ansible describes host configuration.
-  Exports include assumptions and coverage limits. MonitorAI does not execute
-  these artifacts or store host login credentials for them.
-- Export architecture diagrams and definitions.
-- Maintain approval and revision history.
-Design lifecycle:
-Draft
+The platform must be evidence-driven, explainable, secure, resource-efficient and suitable for managing multiple clients.
 
+The initial implementation will focus on Microsoft Azure. AWS and GCP will be considered after the Azure implementation is stable and validated.
 
-In Review
+## Primary Product Areas
 
+MonitorAI will be organized around five principal product areas.
 
-Approved
+### Cloud Architecture Design
 
+Purpose:
+- Design and document cloud infrastructure.
+- Discover and understand existing cloud architecture.
+- Validate architecture configurations and relationships.
+- Generate Terraform and supported Ansible configuration exports.
+- Connect proposed designs with actual deployed resources.
+- Provide architecture-level cost estimates through the existing Cost Management capability.
 
-Archived
+Detailed requirements: Refer to the dedicated Architecture Designer `.md` file.
 
+Important boundaries:
+- Architecture Design is responsible for planning, design, validation and infrastructure definitions.
+- It must not become a duplicate monitoring or cost management workspace.
+- Approval of a design must not automatically deploy infrastructure.
+- Existing infrastructure discovery must remain read-only.
 
+### Infrastructure Monitoring and Networking
 
-Approval records must never trigger infrastructure deployment.
+Purpose:
+- Discover connected infrastructure.
+- Monitor availability, health, performance and capacity.
+- Understand network topology, connectivity, traffic and exposure.
+- Identify anomalies and potential operational problems.
+- Predict capacity and availability risks.
+- Recommend preventive actions.
 
-4. Cybersecurity Engine
-Dedicated core module
-This module continuously evaluates the security posture of connected Azure environments.
-Capability	Requirements
-CSPM	Azure security posture and configuration assessment
-Attack surface	Public IPs, exposed resources and services
-Network security	NSG, firewall, WAF and routing analysis
-Identity security	Privileged access, excessive permissions and stale assignments
-Data security	Storage, database, encryption and data protection checks
-Secrets security	Key Vault configuration and secret exposure indicators
-Vulnerabilities	Azure and integrated scanner findings
-Patch security	Supported OS and infrastructure patch posture
-Threat monitoring	Azure security alerts and suspicious activity
-Security score	Explainable security posture and risk scoring
-Remediation tracking	Findings, owners, due dates and status
-Reporting	Security dashboards and assessment reports
+The monitoring and networking area should include the following associated engines:
 
-Integrations should include Azure Defender for Cloud where authorized, Azure Activity Logs, Azure Monitor and approved vulnerability scanners.
+- Cloud resource inventory and discovery.
+- Infrastructure health monitoring.
+- Performance and metrics collection.
+- Capacity and utilization analysis.
+- Threshold and anomaly detection.
+- Predictive risk analysis.
+- Unused and underutilized resource identification.
+- Network topology and relationship analysis.
+- Network traffic intelligence.
+- IP and connection intelligence.
+- Monitoring collection health.
 
-The engine must show the evidence and source behind each finding.
-5. Ethical Hacking Engine
-Dedicated core module
-This is an application feature, separate from the Codex Ethical Hacker agent.
+These are logical engines within the Infrastructure Monitoring and Networking area. They do not need separate applications, databases or independent module navigation.
 
-Required capabilities:
-1. Create an authorized security assessment.
-2. Select client, environment, applications, endpoints and approved IP ranges.
-3. Record authorization, scope, exclusions and testing window.
-4. Discover the approved attack surface.
-5. Perform passive reconnaissance and configuration reviews.
-6. Assess exposed ports and services.
-7. Perform approved vulnerability scanning.
-8. Support web application and API security assessment integrations.
-9. Assess network security and access-control weaknesses.
-10. Import findings from approved security tools.
-11. Capture evidence, timestamps, tool versions and methodology.
-12. Classify findings by severity and risk.
-13. Track remediation and retesting.
-14. Generate technical and executive security assessment reports.
-Assessment finding lifecycle:
-1
-Open
+Detailed requirements: Refer to the dedicated Infrastructure Monitoring and Network Intelligence `.md` file.
 
+### Cybersecurity
 
-2
-Confirmed
+Purpose:
+- Continuously assess the security posture of connected infrastructure.
+- Identify misconfigurations, exposure, vulnerabilities and suspicious activity.
+- Correlate security evidence.
+- Prioritize risks based on business impact.
+- Provide investigation guidance and practical remediation recommendations.
+- Support security and compliance reporting.
 
+Associated capabilities:
 
-3
-In Remediation
+- Cloud Security Posture Management (CSPM).
+- Identity and access security.
+- Network security assessment.
+- Data and storage security.
+- Key Vault and secrets security.
+- Vulnerability and patch posture.
+- Threat detection and security event correlation.
+- Security risk scoring.
+- Compliance control assessment and evidence.
+- Remediation tracking.
+- Security investigation and recommendations.
 
+The Cybersecurity area should consume evidence from Azure-native security services and approved integrations. It should not duplicate the Infrastructure Monitoring collection engine or the shared Alerts & Incidents system.
 
-4
-Ready for Retest
+Detailed requirements: Refer to the dedicated Cybersecurity Engine `.md` file.
 
+### Ethical Hacker
 
-5
-Closed
+Purpose:
+- Manage authorized security assessments.
+- Maintain assessment authorization, scope, exclusions and testing windows.
+- Support passive reconnaissance and approved assessment workflows.
+- Import findings from approved security tools.
+- Track vulnerabilities, remediation and retesting.
+- Produce technical and executive assessment reports.
 
+The Ethical Hacker application module is separate from any Codex Ethical Hacker development agent.
 
-Safety requirements:
-- Default to passive, non-destructive testing.
-- Require explicit authorization before active testing.
-- Enforce approved targets and assessment windows.
-- No denial-of-service, destructive testing, data exfiltration or unauthorized exploitation.
-- No automatic exploitation or remediation.
-- Production testing requires separate explicit authorization.
-Phase 5 delivered scope:
-- Store client-isolated authorization references, environments, approved scope,
-  exclusions, and assessment windows for human-led assessments.
-- Import sanitized findings from approved tools as bounded JSON, retaining
-  severity, evidence, optional observation time, tool version, and methodology.
-- Deduplicate by assessment, source, and external finding ID. Track owners,
-  due dates, lifecycle stages, and human retest notes. Export assessment records
-  and finding history for reporting.
-- Collection and tool execution occur outside MonitorAI. The product does not
-  initiate active testing, run scanners, or attach raw sensitive evidence.
+Tool execution and active security testing must follow the authorization and safety requirements in its dedicated specification.
 
-6. Vulnerability and Threat Intelligence
-- Consolidate vulnerability findings from Azure and integrated scanners.
-- Deduplicate repeated findings.
-- Prioritize based on severity, exploitability, exposure and business impact.
-- Track vulnerability age and remediation SLA.
-- Maintain risk acceptance records.
-- Correlate suspicious events and security alerts.
-- Create incidents from significant findings.
-- Maintain investigation timelines and evidence.
-- Generate incident reports and RCA.
-- Track corrective and preventive actions.
-7. DevSecOps Engine
-- GitHub repository monitoring.
-- Dependency vulnerability scanning.
-- Container image security scanning.
-- Dockerfile security checks.
-- Infrastructure-as-code security validation.
-- Secret detection.
-- CI/CD pipeline monitoring.
-- Release risk assessment.
-- Security findings associated with repositories, commits, images and deployments.
-The application must monitor these workflows, not execute customer deployments.
-8. Compliance Engine
-Initial frameworks:
-- HIPAA
-- SOC 2
-- ISO 27001
-- PCI DSS
-Capabilities:
-- Technical control assessment.
-- Automated Azure evidence collection.
-- Control-level Pass, Fail, Review Required, Not Applicable and Unable to Validate statuses.
-- Evidence storage and traceability.
-- Manual review requirements.
-- Compliance gap identification.
-- Corrective action tracking.
-- Assessment history and audit trail.
-- Framework-level and consolidated reports.
-The platform must not claim certification based solely on automated checks.
-9. Other operational modules
-Infrastructure Monitoring
+Detailed requirements: Refer to the dedicated Ethical Hacker Engine `.md` file.
 
-- Resource health, metrics, availability, capacity and service status.
+### Cost Management
 
-Network Intelligence
+Purpose:
+- Estimate infrastructure costs during architecture design.
+- Retrieve actual costs for connected, deployed resources.
+- Compare estimated and actual costs.
+- Identify cost anomalies and optimization opportunities.
+- Support budgets and cost reporting.
 
-- Azure network inventory, topology, routing, NSGs, firewalls, traffic analysis and exposure.
+Cost Management has already been covered in its dedicated requirements. Reuse that specification and its existing implementation decisions. Do not create a second cost engine or duplicate cost calculations in other modules.
 
-Cost Management
+It should integrate with Architecture Design and live resource inventory through supported provider APIs and SDKs.
 
-- Resource costs, budgets, cost anomalies and optimization recommendations.
+Detailed requirements: Refer to the existing Cost Management `.md` file.
 
-Backup & DR
+---
 
-- Backup configuration, job status, retention, RPO/RTO, restore testing and recovery readiness.
+## Shared Platform Services
 
-Alerts & Incidents
+These services support all product areas. They should be reused rather than independently recreated in each engine.
 
-- Configurable alerts, acknowledgement, assignment, escalation, resolution, timeline and RCA.
+### Client and Cloud Connection Management
 
-Reports
-
-- Client reports, infrastructure reports, security reports, penetration-testing reports, compliance reports and executive summaries.
-10. Authentication and client management
-- Local username/password authentication only.
-- No Microsoft Entra ID application login integration.
-- Secure password hashing and password reset.
-- Platform administrator and client administrators.
-- Multiple client organizations.
-- User membership and configurable RBAC.
-- Client-level data isolation.
+- Multi-client organization management.
+- Client-level user membership and RBAC.
+- Client-scoped Azure connections and subscriptions.
 - Secure cloud credential storage.
-- Audit logs for sensitive operations.
-- Backend authorization on every protected API.
-11. Cloud scope
-Initial release: Azure only
-Provider	Initial release
-Microsoft Azure	Full implementation
-AWS	Deferred
-GCP	Deferred
+- Connection validation and permission verification.
+- Subscription and environment selection.
+- Connection status and last successful verification.
+- Read-only access for discovery, monitoring and assessment wherever possible.
+- Audit logging for sensitive operations.
 
-We should complete and manually validate all applicable Azure capabilities before starting AWS or GCP.
-12. Delivery phases
-Phase	Development scope
-0	Repository and architecture preparation
-1	Local authentication, clients, RBAC and application foundation
-2	Azure architecture designer, connections, resource inventory, and Terraform/Ansible exports
-3	Client-scoped Azure infrastructure monitoring and network intelligence
-4	Cybersecurity and threat detection
-5	Ethical hacking and vulnerability management
-6	Compliance and evidence management
-7	DevSecOps, incidents and RCA
-8	Cost, backup/DR and operational intelligence
-9	Reports and complete functional validation
-10	Repository cleanup, Docker finalization and first EC2 deployment
+A saved credential must not be treated as proof of a successful cloud connection.
 
-Phase 3 delivery and verification:
-- Use the client's existing Azure connection and latest complete inventory.
-- Collect Azure Resource Health and supported Azure Monitor performance,
-  capacity and traffic metrics. Report missing data, permission failures,
-  resource coverage limits and last successful collection.
-- Correlate inventoried network resources, topology links, DNS, routes, NSGs,
-  firewalls and explicit exposure indicators using read-only Azure APIs.
-- Allow client administrators to opt in to per-subscription polling. Keep
-  all observations and schedules scoped to that client and subscription.
-- Azure Monitor counters provide aggregate traffic evidence. Flow-level traffic
-  attribution and effective reachability need separate Azure data sources.
-- Add on-demand Advanced Diagnostics from resource-scoped Azure Monitor
-  Logs using fixed KQL summaries for Azure Activity, resource diagnostics,
-  App Service HTTP, Application Insights exceptions, and guest OS events.
-  Use inventoried resources, bounded time ranges, Azure read permissions,
-  and aggregates. Keep CLI, PowerShell, SSH, and Kudu execution outside
-  the application. Report unavailable or partial sources separately.
-- Verify isolation, permission checks, snapshot retention, scheduling, and
-  the frontend build through GitHub Actions.
+### Resource Inventory and Relationship Services
 
-Phase 4 delivery and verification:
-- Read Defender for Cloud findings and active alerts where authorized and
-  summarize selected Azure Activity changes as review signals.
-- Evaluate explicit configuration evidence for network exposure, storage
-  access and TLS, Key Vault settings, Azure SQL encryption and direct
-  privileged subscription roles. Distinguish configuration from reachability.
-- Show an explainable risk score, findings, evidence, source limitations,
-  recommendations, and client-scoped remediation tracking.
-- Administrators can opt in to security collection on existing subscription
-  schedules. Advisory findings do not change Azure resources or execute tests.
-- Vulnerability and patch coverage depends on exposed Defender evidence.
-  Scanner imports, richer identity analytics, and cross-source incident
-  correlation are later-phase work.
+Maintain one authoritative client-scoped resource inventory.
 
-13. First deployment and manual testing
-The first complete deployment should follow this sequence:
-1. Complete the Azure-focused application.
-2. Verify backend APIs, frontend workflows, database migrations and automated tests through GitHub Actions.
-3. Review duplicate and obsolete files. Present a deletion list before removing anything.
-4. Finalize Dockerfile, Docker Compose and application configuration.
-5. Push finalized code to the existing GitHub repository.
-6. Build frontend and backend Docker containers.
-7. Deploy to the existing AWS EC2 host using the existing deployment arrangement.
-8. Verify application health, database connectivity, migrations and frontend availability.
-9. You manually test the deployed application and provide feedback.
-Future deployments will be manually triggered by you through GitHub.
+- Discover resources using provider APIs and SDKs.
+- Store resource identifiers, types, relationships and essential metadata.
+- Maintain collection timestamps and resource status.
+- Support pagination, throttling, retries and partial failures.
+- Preserve the last successful complete inventory when a refresh fails.
+- Allow other engines to consume inventory data.
+- Avoid repeated full resource discovery by individual modules.
 
-14. Important engineering rules
-1. Main Codex Agent coordinates development.
-2. Full-Stack Developer is the primary implementation agent.
-3. Cybersecurity Specialist, Network Manager and Compliance Officer review relevant phases.
-4. DevOps Engineer is used for deployment-related work.
-5. Maximum three concurrent subagents.
-6. Avoid multiple agents editing the same files.
-7. Reuse working V2.2 code.
-8. Do not create UI-only placeholders and mark them complete.
-9. Do not delete old reference folders until dependency verification and approval.
-10. Do not deploy or change live infrastructure without explicit approval.
-11. Follow the no-local-testing policy and use GitHub Actions for verification.
-12. Preserve the existing repository and EC2 deployment arrangement.
+Each engine should request the inventory information it needs through shared services.
 
-15. Product alignment and stabilization addendum
+### Alerts & Incidents — Existing System
 
-This addendum records the stabilization review approved on 23 November 2026.
-It takes priority over adding more modules until the existing product workflows
-are reliable and understandable.
+The existing Alerts & Incidents system must be reused.
 
-Primary operator roles:
-- The IT Manager must be able to identify unavailable services, stale evidence,
-  operational risk, assigned work, overdue work and the next supported action.
-- The Compliance Officer must be able to identify control coverage, evidence
-  source and freshness, review status, corrective actions and validation limits.
-- A user must not need to understand MonitorAI's internal module boundaries to
-  follow a resource, finding, incident or corrective action.
+It is a shared platform capability, not a separate alert database for every engine.
 
-Capability visibility and proactive support requirements:
-- Show the current client, Azure subscription, application build and evidence
-  collection state wherever they affect a result.
-- Distinguish saved credentials from a successfully authenticated Azure
-  connection.
-- When a prerequisite fails, show the failed stage, a safe reason category,
-  evidence timestamp, retained-data status and a supported next action.
-- Proactive priorities must be derived only from stored evidence such as failed
-  collections, unavailable resources, threshold breaches, overdue findings,
-  open incidents, compliance actions and recovery gaps.
-- Every priority must show its evidence source, freshness, impact, owner and due
-  state, with a direct path to the underlying record.
-- Missing, stale, partial or permission-denied evidence must remain visible and
-  must never be interpreted as a healthy result.
-- Do not fabricate Azure responses, metrics, topology, connectivity, risk or
-  recommendations.
+Responsibilities:
+- Receive alerts and findings from all engines.
+- Deduplicate related alerts.
+- Assign severity and priority.
+- Acknowledge and assign ownership.
+- Manage investigation and escalation.
+- Maintain timelines, evidence and RCA.
+- Track corrective and preventive actions.
+- Manage resolution and closure.
+- Send notifications through configured email providers.
 
-Approved stabilization sequence:
+The engines remain responsible for detecting and generating events. The shared alert system manages the operational lifecycle.
 
-0. Evidence safety and build provenance
-   - Keep raw HAR captures and their authentication/session data out of Git.
-   - Expose application version, source revision and build time using explicit
-     build metadata. Unknown metadata must be reported as unknown.
-   - Return a safe correlation identifier for unexpected server errors and log
-     no credentials, cookies, request bodies or provider tokens.
+Use the existing SMTP integration or configurable providers:
+- SMTP2GO.
+- AWS SES.
+- Azure-supported SMTP relay or email service.
 
-1. Azure connection and inventory reliability
-   - Classify configuration, authentication, permission, throttling, timeout,
-     provider-response, concurrency and persistence failures.
-   - Persist the last test attempt, last successful verification and safe reason
-     category for each client-scoped Azure connection.
-   - Persist inventory collection stage and failure category without replacing
-     the last complete inventory after a failed refresh.
-   - Test the active production routes with mocked Azure responses through
-     GitHub Actions. Legacy reference routes do not establish release readiness.
-   - Preserve client isolation, encrypted credentials, RBAC and audit records.
+Provider configuration must be centralized and replaceable. Do not hard-code an email provider into individual engines.
 
-2. Azure-aware Architecture Designer relationships — pending review after
-   stabilization phases 0 and 1.
-3. Inventory-backed Network Intelligence — pending review.
-4. Monitoring history, thresholds, anomalies and recommendations — pending
-   review.
-5. Unified security finding, assessment and incident workflow — pending review.
-6. Task-oriented navigation and proactive priority experience — pending review.
+Notification delivery failures must be recorded and retried safely. Notifications must not expose credentials, tokens, PHI or sensitive raw logs.
 
-Stabilization verification rules:
-- Work only on `consolidation/v2.2-baseline`.
-- Use mocked Azure responses in CI and perform no live Azure mutation.
-- Validate migrations, backend tests, frontend tests and the production frontend
-  build through GitHub Actions.
-- Do not publish Docker images or deploy to EC2 during stabilization development.
-- Browser validation follows successful CI and an explicitly approved deployment.
-- Do not run application tests locally. Functional verification must use the
-  deployed production application in a browser so the active frontend, API,
-  database schema and Azure integration are exercised together.
-- Live production credentials are restricted to read-only Azure access during
-  verification. Browser checks may test authentication, subscription reads and
-  evidence collection, but must not create, update or delete Azure resources.
+### Shared Evidence and Reporting
 
-Final product objective: MonitorAI should become one platform through which you can manage a portfolio of clients' Azure infrastructure, monitor operational health, identify security weaknesses, conduct authorized security assessments, measure compliance, investigate incidents and produce management reports—all with evidence, accountability and human control.
+All engines should produce structured, traceable evidence.
+
+Common evidence fields should include:
+- Client and subscription.
+- Environment and resource reference.
+- Source service or integration.
+- Finding or observation type.
+- Severity and confidence, where applicable.
+- Observation timestamp.
+- Collection timestamp.
+- Evidence freshness.
+- Assessment or rule version.
+- Relevant reference to supporting evidence.
+- Recommended next action.
+
+Reports should consume information from the engines and shared services rather than maintain duplicate datasets.
+
+Support:
+- Infrastructure reports.
+- Network reports.
+- Security reports.
+- Vulnerability and assessment reports.
+- Compliance reports.
+- Cost reports.
+- Incident and RCA reports.
+- Executive summaries.
+
+### Administration and Audit
+
+Centralized administration should manage:
+- Clients and users.
+- RBAC and permissions.
+- Cloud integrations.
+- Security tool integrations.
+- Monitoring schedules.
+- Notification providers.
+- Policies and thresholds.
+- Retention settings.
+- Audit history.
+
+Every sensitive configuration change and approved operational action must be auditable.
+
+---
+
+## End-to-End Proactive Workflow
+
+MonitorAI must connect its engines into a coherent workflow.
+
+### Infrastructure discovery
+
+- Administrator connects an Azure subscription.
+- MonitorAI validates authentication and permissions.
+- Shared inventory services discover resources.
+- Resource relationships and network components are collected.
+- Collection status and limitations are recorded.
+
+### Architecture understanding
+
+- Architecture Designer consumes the inventory.
+- Existing architecture can be viewed and documented.
+- Proposed designs can be created independently.
+- Architecture validation identifies design weaknesses.
+- Cost estimates can use the existing Cost Management integration.
+
+### Continuous monitoring
+
+- Infrastructure Monitoring collects supported health and performance metrics.
+- Network Intelligence evaluates available topology and traffic evidence.
+- Configured thresholds and historical baselines identify anomalies.
+- Capacity and availability trends identify potential future problems.
+- Missing or stale telemetry is reported explicitly.
+
+### Security assessment
+
+- Cybersecurity consumes infrastructure, identity, network and provider security evidence.
+- Security policies and controls are evaluated.
+- Vulnerabilities and exposure are prioritized.
+- Threat signals are correlated when sufficient evidence exists.
+- Recommendations and remediation tracking are created.
+
+### Authorized security assessment
+
+- Ethical Hacker maintains assessment authorization and scope.
+- Approved tools perform assessments outside MonitorAI where required.
+- Sanitized findings are imported.
+- Findings are correlated with existing security records where appropriate.
+- Remediation and human retesting are tracked.
+
+### Alert and incident management
+
+- Engines generate structured alert events.
+- The shared Alerts & Incidents system receives and deduplicates them.
+- The system assigns priority, ownership and investigation status.
+- Email notifications are sent through the configured provider.
+- RCA and corrective actions are recorded.
+- Resolved records remain available according to retention requirements.
+
+### Proactive dashboard and recommendations
+
+The Overview Dashboard should consolidate:
+- Unavailable or degraded services.
+- Failed or stale collections.
+- Critical infrastructure and network risks.
+- Security findings and vulnerabilities.
+- Unusual traffic and operational anomalies.
+- Capacity and predictive risks.
+- Open incidents and overdue actions.
+- Compliance gaps.
+- Backup and recovery gaps.
+- Cost risks and optimization opportunities.
+
+Every priority should have an evidence source, freshness, impact, owner and direct navigation to the underlying record.
+
+MonitorAI must not fabricate health, metrics, risk, topology, recommendations or provider responses.
+
+---
+
+## Integration Strategy — Open Source, Docker and Cloud-Native Services
+
+Prefer existing, open-source and cloud-native services where they reduce development effort and operational overhead.
+
+Do not build a replacement for a mature security or monitoring tool when a supported integration is sufficient.
+
+### Preferred integrations
+
+| Capability | Preferred integration | Intended use |
+|---|---|---|
+| Web application security testing | OWASP ZAP | Authorized web and API security assessment |
+| Dependency and source security | Suitable open-source scanners | Dependency and code vulnerability findings |
+| Container security | Trivy | Image, package and configuration scanning |
+| Infrastructure-as-code security | Suitable open-source IaC scanners | Terraform and configuration checks |
+| Metrics and monitoring | Prometheus | MonitorAI application and infrastructure metrics |
+| Dashboards and visualization | Grafana | Operational dashboards and observability |
+| Vulnerability management | Approved scanner integrations, including Qualys where available | Import and track findings |
+| Commercial security scanning | Veracode, if an existing license or approved entitlement is available | Integrate scan results; do not assume it is free |
+| Cloud telemetry | Azure Monitor and supported Azure services | Azure-native monitoring and diagnostic evidence |
+
+OWASP ZAP and other scanners must be integrated according to the Ethical Hacker and Cybersecurity requirements. Do not run uncontrolled scans against client environments.
+
+Veracode is a commercial service. Use it only where the organization has an appropriate license or entitlement. Do not make it a mandatory dependency for the platform.
+
+### Docker integration principles
+
+- Prefer maintained official or trusted Docker images.
+- Pin image versions and avoid uncontrolled `latest` tags in production.
+- Use minimal images and non-root containers where supported.
+- Keep secrets outside container images.
+- Use health checks, resource limits and bounded concurrency.
+- Scan container images before deployment.
+- Maintain a record of image versions and scan results.
+- Do not run every scanner continuously.
+- Trigger scans according to configuration, assessment scope or CI/CD events.
+- Keep scanner execution separate from the main application where possible.
+
+### Prometheus and Grafana
+
+Use Prometheus and Grafana primarily for MonitorAI's own application and infrastructure observability.
+
+Monitor:
+- Backend CPU and memory.
+- API response times and error rates.
+- Database connections and query performance.
+- Background job execution and failures.
+- Collection delays and provider API errors.
+- Queue depth and worker utilization.
+- Container health and restarts.
+
+Client cloud monitoring should continue to use the appropriate provider APIs and telemetry services. Do not assume that installing Prometheus automatically provides complete monitoring of every client resource.
+
+### AI integration — freeware or no-additional-cost only
+
+AI should be optional and must not be a mandatory dependency.
+
+Evaluate available Azure and AWS native AI capabilities only when:
+- A usable free tier or no-additional-cost entitlement is available.
+- The actual service, region, quota and usage conditions are verified.
+- The organization has explicitly enabled the integration.
+- Sensitive client information can be protected.
+- Usage limits and cost controls are in place.
+
+Do not assume that Azure or AWS AI services are permanently free.
+
+Initial AI use cases may include:
+- Explaining existing findings in simpler language.
+- Summarizing infrastructure health.
+- Explaining security recommendations.
+- Summarizing incident timelines.
+- Drafting RCA and management reports.
+- Helping users understand configuration errors.
+
+The deterministic monitoring, security, risk scoring and alerting logic must work without AI.
+
+AI must not independently:
+- Mark a resource healthy.
+- Confirm a breach or compromise without evidence.
+- Change infrastructure.
+- Disable accounts.
+- Block IP addresses.
+- Execute security tests.
+- Close incidents.
+- Override established policies.
+
+AI-generated output must be clearly identified and linked to its supporting evidence. Sensitive data must be minimized before being sent to an AI service.
+
+---
+
+## Application and Database Simplicity
+
+MonitorAI is deployed on a resource-constrained environment. The design must remain lightweight.
+
+### Application architecture
+
+- Reuse the existing React/Vite frontend.
+- Reuse the existing FastAPI backend.
+- Reuse the existing PostgreSQL database.
+- Reuse existing authentication, RBAC, client isolation and cloud connection services.
+- Keep engines as logical modules within the existing application initially.
+- Avoid introducing microservices unless there is a clear technical requirement.
+- Use existing background job infrastructure where practical.
+- Use bounded worker concurrency and controlled scheduling.
+- Avoid unnecessary polling and duplicate collection jobs.
+- Prefer provider-side aggregation and event-driven signals where available.
+- Use asynchronous collection for longer-running provider operations.
+- Add clear timeouts, retries and failure handling.
+
+### Database design
+
+PostgreSQL should primarily store:
+- Client and user configuration.
+- Cloud connection references and encrypted credentials.
+- Current resource inventory and relationships.
+- Monitoring configuration and thresholds.
+- Compact metric summaries.
+- Active alerts and incidents.
+- Security findings and assessment records.
+- Current recommendations and corrective actions.
+- Audit records and archive references.
+
+Do not use PostgreSQL as an unlimited raw telemetry or log warehouse.
+
+### Retention and archival
+
+Apply the established seven-day retention policy to eligible transient and historical database records across modules.
+
+- Archive eligible records to Blob Storage before deletion.
+- Verify successful archive creation and integrity.
+- Never delete records when archival fails or cannot be verified.
+- Preserve current resource state, configuration, active incidents, unresolved findings and required audit records.
+- Preserve evidence references and archive manifests.
+- Use provider-native services for detailed historical metrics and logs where appropriate.
+- Keep archive retention configurable independently of the PostgreSQL retention period.
+
+The system must not lose historical traceability merely because records have been archived.
+
+### Performance protection
+
+Avoid:
+- Large local machine-learning models.
+- Heavy local SIEM deployments.
+- Unbounded workers.
+- Continuous full-subscription scans.
+- Unnecessary raw log ingestion.
+- Uncontrolled packet capture.
+- Duplicate telemetry storage.
+- Excessive database writes.
+- Running multiple heavyweight scanners simultaneously.
+
+MonitorAI should remain operational even when optional integrations such as AI, scanners or external monitoring tools are unavailable.
+
+---
+
+## Security and Operating Boundaries
+
+- Azure is the first fully supported cloud provider.
+- AWS and GCP must use the same provider-independent service boundaries when introduced.
+- Use least-privilege cloud permissions.
+- Prefer read-only access for discovery, monitoring and security assessment.
+- Enforce client isolation at the backend API and database layers.
+- Validate authorization on every protected API.
+- Encrypt credentials and sensitive data.
+- Keep secrets out of source control, logs and container images.
+- Record sensitive actions in the audit trail.
+- Do not expose PHI or sensitive client information in notifications or AI prompts.
+- Do not automatically deploy, modify or delete infrastructure.
+- Do not automatically remediate security findings.
+- Any future write or response action must require explicit authorization, impact preview, audit logging and verification.
+
+---
+
+## Development and Documentation Structure
+
+Each major engine must have its own detailed `.md` specification in the project documentation folder.
+
+Suggested structure:
+
+```text
+docs/
+  MASTER_PRODUCT_REQUIREMENTS.md
+
+  engines/
+    architecture-designer.md
+    infrastructure-monitoring-network-intelligence.md
+    cybersecurity-engine.md
+    ethical-hacker-engine.md
+    cost-management.md
+
+  shared-services/
+    resource-inventory.md
+    cloud-connection-management.md
+    alerts-incidents.md
+    evidence-reporting.md
+    authentication-rbac-audit.md
+    retention-archival.md
+
+  integrations/
+    open-source-security-tools.md
+    monitoring-observability.md
+    ai-integration.md
+
+  workflows/
+    end-to-end-platform-workflow.md
+    development-and-release-workflow.md
+```
+
+The master document defines what the product is and how its parts work together.
+
+The individual engine documents define the detailed implementation requirements for their respective areas.
+
+Shared-service documents define reusable platform capabilities. They must not create duplicate implementations inside individual engines.
+
+If an existing document or implementation already covers a capability, reference and reuse it instead of creating another specification or service.
+
+---
+
+## Codex Development Rules
+
+Before implementing or modifying any capability:
+
+- Inspect the existing repository and current V2.2 implementation.
+- Read the master requirements and relevant engine `.md` files.
+- Identify existing working code and dependencies.
+- Classify proposed work as REUSE, ADAPT, MISSING, DEFER or DO NOT DUPLICATE.
+- Check whether the capability already exists in another engine or shared service.
+- Preserve working functionality.
+- Do not create UI-only placeholders and mark them complete.
+- Do not introduce unnecessary databases, workers, containers or services.
+- Do not delete reference folders without dependency verification and approval.
+- Implement database migrations and automated tests where required.
+- Verify client isolation, RBAC, auditability and retention.
+- Do not make live infrastructure changes without explicit approval.
+
+Keep development aligned with the existing repository and approved branch/release process.
+
+---
+
+## Implementation Priority
+
+Prioritize a stable, integrated platform over adding more independent modules.
+
+Recommended sequence:
+
+- Stabilize the application foundation, authentication, RBAC and client isolation.
+- Stabilize Azure connections and shared resource inventory.
+- Complete Architecture Designer integration with live inventory.
+- Complete Infrastructure Monitoring and Network Intelligence.
+- Complete Cybersecurity assessment and evidence workflows.
+- Complete Ethical Hacker assessment records and approved scanner integrations.
+- Integrate all engines with the existing Alerts & Incidents system.
+- Reuse the existing Cost Management implementation.
+- Complete shared reporting, audit and archival workflows.
+- Add optional open-source tools and AI integrations without making them mandatory.
+- Validate the full end-to-end workflow before expanding to AWS or GCP.
+
+Do not start AWS or GCP implementation until the applicable Azure capabilities have been completed and manually validated.
+
+---
+
+## Definition of a Proactive MonitorAI Platform
+
+MonitorAI is successful when an IT Manager can:
+
+- See the health and status of all connected client environments.
+- Understand which resources are unavailable, degraded or at risk.
+- Identify network exposure and unusual traffic.
+- Identify security weaknesses and vulnerabilities.
+- Understand why a finding or alert was generated.
+- See whether the underlying evidence is current and complete.
+- Receive practical, prioritized recommendations.
+- Track ownership, remediation and verification.
+- Understand potential future capacity or availability problems.
+- Review cost information using the existing Cost Management capability.
+- Produce reliable technical and management reports.
+
+The platform must be proactive without becoming unnecessarily complex.
+
+**Final engineering principle: Reuse existing engines and services, collect only necessary evidence, detect issues early, explain risks clearly, recommend practical actions and retain human control over production changes.**

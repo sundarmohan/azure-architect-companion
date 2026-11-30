@@ -1,4 +1,5 @@
 import asyncio
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal
@@ -13,13 +14,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.access.azure import confirm_active_connection, connection_values, select_subscription
 from app.domains.access.models import AuditEvent, AzureConnection, AzureInventorySnapshot
+from .intelligence_models import MonitoringSettings
+from .intelligence_routes import record_collection, safe_evaluate
 from .network import collect_network
 from .observation_models import AzureObservation, AzureObservationSchedule
 from .security_posture import collect_security_snapshot
 from .telemetry import collect_telemetry
+from .utilization import collect_utilization
 
-ObservationKind = Literal["monitoring", "network", "security"]
+ObservationKind = Literal["monitoring", "network", "security", "utilization"]
 KINDS: tuple[ObservationKind, ...] = ("monitoring", "network")
+KIND_TIMEOUT_SECONDS = {"utilization": 170}
 
 
 @dataclass
@@ -31,6 +36,10 @@ class CollectionContext:
     inventory_exists: bool
     inventory_is_stale: bool
     network: dict | None
+    excluded: frozenset = frozenset()
+
+    def monitored_resources(self):
+        return [row for row in self.resources if str(row.get("id", "")).casefold() not in self.excluded]
 
 
 async def observation_context(db: AsyncSession, client_id: UUID, subscription_id: UUID | None):
@@ -50,10 +59,12 @@ async def observation_context(db: AsyncSession, client_id: UUID, subscription_id
             "resources": network.payload.get("resources", []), "links": network.payload.get("links", []),
             "observed_at": network.last_success_at.isoformat(),
         }
+    settings = await db.get(MonitoringSettings, (client_id, selected))
+    excluded = frozenset(str(item).casefold() for item in (settings.excluded_resource_ids or [])) if settings else frozenset()
     return CollectionContext(
         selected, values, connection.ciphertext, resources,
         inventory is not None and inventory.last_success_at is not None,
-        inventory is not None and inventory.status != "synced", network_data,
+        inventory is not None and inventory.status != "synced", network_data, excluded,
     )
 
 
@@ -67,10 +78,18 @@ async def collect_observations(context: CollectionContext, kinds: tuple[Observat
 
     async def collect_kind(kind, http, headers):
         try:
-            async with asyncio.timeout(60):
+            async with asyncio.timeout(KIND_TIMEOUT_SECONDS.get(kind, 60)):
                 if kind == "monitoring":
-                    status, result = await collect_telemetry(context.resources, http, headers)
-                    return kind, (status, {"resources": result["resources"]}, limitations + result["limitations"])
+                    status, result = await collect_telemetry(context.monitored_resources(), http, headers)
+                    details = limitations + result["limitations"]
+                    if context.excluded:
+                        details.append(f"{len(context.excluded)} resource(s) are excluded from monitoring in settings.")
+                    return kind, (status, {"resources": result["resources"]}, details)
+                if kind == "utilization":
+                    status, payload, details = await collect_utilization(
+                        str(context.subscription_id), context.monitored_resources(), http, headers,
+                    )
+                    return kind, (status, payload, limitations + details)
                 if kind == "security":
                     status, payload, details = await collect_security_snapshot(
                         str(context.subscription_id), context.resources, context.network, http, headers
@@ -112,6 +131,7 @@ async def refresh_observations(db: AsyncSession, client_id: UUID, subscription_i
             return {}
     await db.rollback()
     started = datetime.now(timezone.utc)
+    clock = time.monotonic()
     results = await collect_observations(context, kinds)
     if request:
         account = await confirm_active_connection(db, request, client_id, context.ciphertext)
@@ -151,5 +171,7 @@ async def refresh_observations(db: AsyncSession, client_id: UUID, subscription_i
             target=str(context.subscription_id), outcome="success" if status == "synced" else "failed",
         ))
         snapshots[kind] = snapshot
+        record_collection(client_id, context.subscription_id, kind, clock, status)
     await db.commit()
+    await safe_evaluate(db, client_id, context.subscription_id, tuple(results))
     return snapshots

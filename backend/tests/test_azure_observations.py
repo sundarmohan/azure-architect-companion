@@ -77,6 +77,41 @@ def test_observations_and_schedules_are_scoped(monkeypatch):
             assert client.get(path, headers=second_headers).json()["status"] == "not_synced"
             assert client.get(path, headers=first_headers, params={"subscription_id": secondary}).json()["status"] == "not_synced"
 
+        # Collection publishes provider-reported health problems to the shared alert lifecycle exactly once.
+        alerts_path = monitor + "/alerts"
+        listed = client.get(alerts_path, headers=first_headers)
+        assert listed.status_code == 200, listed.text
+        health_alerts = [item for item in listed.json()["alerts"] if item["category"] == "resource_health"]
+        assert len(health_alerts) == 1 and health_alerts[0]["status"] == "new"
+        assert health_alerts[0]["signal_source"] == "azure_resource_health"
+        assert client.get(alerts_path, headers=second_headers).json()["alerts"] == []
+        assert client.post(monitor + "/refresh", headers=first_headers).status_code == 200
+        repeated = [item for item in client.get(alerts_path, headers=first_headers).json()["alerts"]
+                    if item["category"] == "resource_health"]
+        assert [item["id"] for item in repeated] == [health_alerts[0]["id"]]
+        assert repeated[0]["occurrence_count"] == 2
+        detail = client.get(f"{alerts_path}/{health_alerts[0]['id']}", headers=first_headers).json()
+        assert detail["recommendation"]["portal_link"].endswith("/overview")
+        assert detail["recommendation"]["automated_action"] is False
+        assert [event["kind"] for event in detail["events"]] == ["detected"]
+        assert client.put(f"{alerts_path}/{detail['id']}", headers=second_headers,
+                          json={"status": "acknowledged", "updated_at": detail["updated_at"]}).status_code == 404
+        acknowledged = client.put(f"{alerts_path}/{detail['id']}", headers=first_headers,
+                                  json={"status": "acknowledged", "updated_at": detail["updated_at"]})
+        assert acknowledged.status_code == 200, acknowledged.text
+        assert acknowledged.json()["status"] == "acknowledged"
+        assert acknowledged.json()["events"][0]["kind"] == "status_changed"
+        assert client.put(f"{alerts_path}/{detail['id']}", headers=first_headers,
+                          json={"status": "resolved", "updated_at": acknowledged.json()["updated_at"]}).status_code == 422
+        overview = client.get(monitor + "/overview", headers=first_headers)
+        assert overview.status_code == 200, overview.text
+        assert overview.json()["totals"]["degraded"] == 1
+        assert overview.json()["resources"][0]["alert_count"] == 1
+        for path in ("/collection-health", "/capacity", "/unused", "/anomalies", "/threshold-rules", "/settings"):
+            response = client.get(monitor + path, headers=first_headers)
+            assert response.status_code == 200, (path, response.text)
+        assert client.get(network + "/exposure", headers=first_headers).status_code == 200
+
         threshold = {"resource_id": resource["id"], "metric": "Percentage CPU", "aggregation": "average",
                      "direction": "above", "limit": 80}
         empty_threshold = client.get(thresholds, headers=second_headers)

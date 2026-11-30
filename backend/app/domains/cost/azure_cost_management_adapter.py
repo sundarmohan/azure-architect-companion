@@ -145,6 +145,65 @@ class AzureCostManagementAdapter:
                 "error": "Azure Cost Management did not return a usable cost result",
             }
 
+    async def resource_costs(self, *, subscription_id: str, token: str, start_date: date, end_date: date,
+                             client: httpx.AsyncClient | None = None):
+        """Actual cost grouped by resource for the shared Cost module consumers (read-only)."""
+        query_url = (
+            f"https://management.azure.com/subscriptions/{subscription_id}"
+            "/providers/Microsoft.CostManagement/query"
+        )
+        body = {
+            "type": "ActualCost",
+            "timeframe": "Custom",
+            "timePeriod": {
+                "from": datetime.combine(start_date, datetime.min.time(), tzinfo=timezone.utc).isoformat(),
+                "to": datetime.combine(end_date, datetime.max.time().replace(microsecond=0), tzinfo=timezone.utc).isoformat(),
+            },
+            "dataset": {
+                "granularity": "None",
+                "aggregation": {"totalCost": {"name": "Cost", "function": "Sum"}},
+                "grouping": [{"type": "Dimension", "name": "ResourceId"}],
+            },
+        }
+        if client is None:
+            async with httpx.AsyncClient(timeout=30.0) as owned:
+                response = await self._post_cost_query(client=owned, query_url=query_url, token=token, body=body)
+        else:
+            response = await self._post_cost_query(client=client, query_url=query_url, token=token, body=body,
+                                                   timeout=30.0)
+        if response.status_code in {401, 403}:
+            return {"available": False, "error": "Cost Management Reader permission is required"}
+        if response.status_code != 200:
+            return {"available": False, "error": "Azure Cost Management did not return resource costs"}
+        props = response.json().get("properties") or {}
+        columns = props.get("columns") or []
+        cost_index = self._column_index(columns, "Cost")
+        if cost_index is None:
+            cost_index = self._column_index(columns, "PreTaxCost")
+        resource_index = self._column_index(columns, "ResourceId")
+        currency_index = self._column_index(columns, "Currency")
+        if None in (cost_index, resource_index, currency_index):
+            return {"available": False, "error": "Azure Cost Management returned unexpected columns"}
+        costs: dict[str, float] = {}
+        currency = None
+        for row in (props.get("rows") or [])[:5000]:
+            try:
+                cost = float(row[cost_index])
+            except (TypeError, ValueError, IndexError):
+                continue
+            resource_id = str(row[resource_index] or "").casefold()
+            row_currency = str(row[currency_index] or "").upper()
+            if not resource_id.startswith("/subscriptions/") or not isfinite(cost) or len(row_currency) != 3:
+                continue
+            if currency and row_currency != currency:
+                return {"available": False, "error": "Mixed billing currencies"}
+            currency = row_currency
+            costs[resource_id] = round(costs.get(resource_id, 0.0) + cost, 4)
+        return {
+            "available": True, "costs": costs, "currency": currency, "truncated": bool(props.get("nextLink")),
+            "period": {"from": start_date.isoformat(), "to": end_date.isoformat()},
+        }
+
     async def _post_cost_query(
         self,
         *,
@@ -152,14 +211,17 @@ class AzureCostManagementAdapter:
         query_url: str,
         token: str,
         body: dict[str, Any],
+        timeout: float | None = None,
     ) -> httpx.Response:
         response: httpx.Response | None = None
+        options = {"timeout": timeout} if timeout is not None else {}
         for attempt in range(self.MAX_RETRIES):
             response = await client.post(
                 query_url,
                 params={"api-version": self.API_VERSION},
                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
                 json=body,
+                **options,
             )
 
             if response.status_code == 429 and attempt < self.MAX_RETRIES - 1:

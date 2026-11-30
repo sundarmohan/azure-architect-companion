@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -179,3 +180,35 @@ class AzureDiscoveryRead(BaseModel):
     unsupported_resources: int = 0
     skipped_without_group: int = 0
     normalized_resources: list[AzureDiscoveredResource] = Field(default_factory=list)
+    job_id: UUID | None = None
+    snapshot_id: UUID | None = None
+
+
+class AzureDiscoveryJobRead(BaseModel):
+    id: UUID
+    architecture_id: UUID
+    subscription_id: UUID
+    status: str
+    connection_state: str
+    message: str | None = None
+    created_at: datetime
+    completed_at: datetime | None = None
+    snapshot_id: UUID | None = None
+    resources_discovered: int = 0
+
+
+class AzureDiscoveryPreviewResource(BaseModel):
+    id: UUID
+    azure_resource_id: str
+    resource_type: str
+    name: str
+    resource_group_name: str | None = None
+
+
+class AzureDiscoveryPreviewRead(BaseModel):
+    job: AzureDiscoveryJobRead
+    resources: list[AzureDiscoveryPreviewResource]
+
+
+class AzureDiscoveryImportRequest(BaseModel):
+    resource_ids: list[UUID] = Field(min_length=1, max_length=500)

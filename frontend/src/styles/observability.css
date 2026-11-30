@@ -75,3 +75,175 @@
   border-color: #0878ca;
   font-weight: 600;
 }
+
+/* Infrastructure Monitoring & Network Intelligence */
+.intel-tabs {
+  margin: 4px 0 2px;
+}
+
+.intel-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.intel-filters label {
+  min-width: 180px;
+}
+
+.intel-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+}
+
+.intel-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #eef2f8;
+  color: #31435f;
+  border: 1px solid #d9e2f2;
+  white-space: nowrap;
+}
+
+.intel-critical { background: #7a1020; color: #fff; border-color: #7a1020; }
+.intel-high { background: #fde4e4; color: #9b1c1c; border-color: #f5b5b5; }
+.intel-medium { background: #fff1d6; color: #8a5300; border-color: #f2d09a; }
+.intel-low { background: #e7f1ff; color: #1d4f91; border-color: #b9d3f5; }
+.intel-informational { background: #f1f3f6; color: #47566d; }
+
+.intel-health { font-weight: 700; }
+.intel-health-available { color: #17703a; }
+.intel-health-degraded { color: #8a5300; }
+.intel-health-unavailable { color: #9b1c1c; }
+.intel-health-unknown { color: #5d6b82; }
+
+.intel-kpi-good .platform-value { color: #17703a; }
+.intel-kpi-warn .platform-value { color: #8a5300; }
+.intel-kpi-bad .platform-value { color: #9b1c1c; }
+
+.intel-muted {
+  color: #5d6b82;
+  font-size: 13px;
+}
+
+.intel-recommendation {
+  border-left: 4px solid #2b4f89;
+  background: #f6f8fc;
+  padding: 10px 14px;
+  border-radius: 6px;
+}
+
+.intel-recommendation h4,
+.intel-recommendation h3 {
+  margin-top: 0;
+}
+
+.intel-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  font-size: 12px;
+}
+
+.intel-detail {
+  border-top: 1px solid #dbe3f1;
+  padding-top: 12px;
+}
+
+.intel-timeline {
+  font-size: 13px;
+  padding-left: 18px;
+}
+
+.intel-selected td {
+  background: #eef3fc;
+}
+
+.intel-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  align-items: end;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.intel-wide {
+  grid-column: 1 / -1;
+}
+
+.intel-two-column {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.intel-picker {
+  border: 1px solid #dbe3ee;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.intel-picker-list {
+  max-height: 220px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.intel-inline,
+.intel-review {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.intel-review input {
+  min-width: 120px;
+}
+
+.intel-safety {
+  background: #fff8e6;
+  border: 1px solid #f2d09a;
+  border-radius: 6px;
+  padding: 8px 12px 8px 28px;
+}
+
+.intel-timeline-chart {
+  margin: 0;
+}
+
+.intel-timeline-chart svg {
+  display: block;
+  width: 100%;
+  height: 140px;
+  background: #f8fafd;
+  border: 1px solid #dbe3ee;
+  border-radius: 6px;
+}
+
+.intel-bar { fill: #2b4f89; }
+.intel-bar-denied { fill: #c0392b; }
+
+.intel-timeline-chart figcaption {
+  font-size: 12px;
+  color: #5d6b82;
+  margin-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .intel-filters label { min-width: 100%; }
+}

@@ -225,6 +225,35 @@ export const linkAzureIncidentSecurityEvidence=(subscription,incidentId,findingI
 );
 export const getAzureMonitoringSchedule=id=>fetchRequest(`/azure/monitoring/schedule${subscriptionQuery(id)}`);
 export const updateAzureMonitoringSchedule=(id,data)=>request(`/azure/monitoring/schedule${subscriptionQuery(id)}`,{method:"PUT",body:JSON.stringify(data)});
+const queryString=params=>{
+ const query=new URLSearchParams(Object.entries(params).filter(([,value])=>value!==undefined&&value!==null&&value!=="")).toString();
+ return query?`?${query}`:"";
+};
+const scoped=(id,params={})=>queryString({subscription_id:id,...params});
+const writeJson=(path,method,data)=>request(path,{method,...(data===undefined?{}:{body:JSON.stringify(data)})});
+export const getMonitoringOverview=(id,filters={})=>fetchRequest(`/azure/monitoring/overview${scoped(id,filters)}`);
+export const listMonitoringAlerts=(id,params={})=>fetchRequest(`/azure/monitoring/alerts${scoped(id,params)}`);
+export const getMonitoringAlert=(id,alertId)=>fetchRequest(`/azure/monitoring/alerts/${encodeURIComponent(alertId)}${scoped(id)}`);
+export const updateMonitoringAlert=(id,alertId,data)=>writeJson(`/azure/monitoring/alerts/${encodeURIComponent(alertId)}${scoped(id)}`,"PUT",data);
+export const evaluateMonitoring=id=>writeJson(`/azure/monitoring/evaluate${scoped(id)}`,"POST");
+export const getMonitoringAnomalies=id=>fetchRequest(`/azure/monitoring/anomalies${scoped(id)}`);
+export const getMonitoringCapacity=(id,horizon)=>fetchRequest(`/azure/monitoring/capacity${scoped(id,{horizon})}`);
+export const getUnusedResources=(id,period)=>fetchRequest(`/azure/monitoring/unused${scoped(id,{period})}`);
+export const reviewUnusedResource=(id,key,data)=>writeJson(`/azure/monitoring/unused/${encodeURIComponent(key)}/review${scoped(id)}`,"PUT",data);
+export const refreshAzureUtilization=id=>writeJson(`/azure/utilization/refresh${scoped(id)}`,"POST");
+export const getCollectionHealth=id=>fetchRequest(`/azure/monitoring/collection-health${scoped(id)}`);
+export const getMonitoringSettings=id=>fetchRequest(`/azure/monitoring/settings${scoped(id)}`);
+export const saveMonitoringSettings=(id,data)=>writeJson(`/azure/monitoring/settings${scoped(id)}`,"PUT",data);
+export const getThresholdRules=id=>fetchRequest(`/azure/monitoring/threshold-rules${scoped(id)}`);
+export const createThresholdRule=(id,data)=>writeJson(`/azure/monitoring/threshold-rules${scoped(id)}`,"POST",data);
+export const updateThresholdRule=(id,ruleId,data)=>writeJson(`/azure/monitoring/threshold-rules/${encodeURIComponent(ruleId)}${scoped(id)}`,"PUT",data);
+export const deleteThresholdRule=(id,ruleId)=>writeJson(`/azure/monitoring/threshold-rules/${encodeURIComponent(ruleId)}${scoped(id)}`,"DELETE");
+export const getNetworkExposure=id=>fetchRequest(`/azure/network/exposure${scoped(id)}`);
+export const queryNetworkTraffic=(id,data)=>writeJson(`/azure/network/traffic/query${scoped(id)}`,"POST",data);
+export const listObservedIps=(id,params={})=>fetchRequest(`/azure/network/ips${scoped(id,params)}`);
+export const getObservedIp=(id,ip)=>fetchRequest(`/azure/network/ips/${encodeURIComponent(ip)}${scoped(id)}`);
+export const classifyObservedIp=(id,ip,data)=>writeJson(`/azure/network/ips/${encodeURIComponent(ip)}/classification${scoped(id)}`,"PUT",data);
+export const getIdentitySignals=(id,days)=>fetchRequest(`/azure/network/identity-signals${scoped(id,{days})}`);
 export const getAzureNetwork=id=>fetchRequest(`/azure/network${subscriptionQuery(id)}`);
 export const refreshAzureNetwork=id=>request(`/azure/network/refresh${subscriptionQuery(id)}`,{method:"POST"});
 export const getAzureSecurity=id=>fetchRequest(`/azure/security${subscriptionQuery(id)}`);
@@ -254,6 +283,11 @@ export const updateAssessmentFinding=(id,findingId,data)=>request(
  {method:"PUT",body:JSON.stringify(data)},
 );
 export const discoverAzureResources=(id,data)=>request(`/architectures/${id}/discover-resources`,{method:"POST",body:JSON.stringify(data)});
+export const getAzureDiscoveryPreview=(id,jobId)=>request(`/architectures/${id}/discovery-jobs/${jobId}`);
+export const importAzureDiscoveryResources=(id,jobId,resourceIds)=>request(
+ `/architectures/${id}/discovery-jobs/${jobId}/import`,
+ {method:"POST",body:JSON.stringify({resource_ids:resourceIds})},
+);
 export const getResourceMonitoring=(aid,rid,data={})=>request(`/architectures/${aid}/resources/${rid}/monitoring`,{method:"POST",body:JSON.stringify(data)});
 export const getArchitectureMonitoringSummary=(aid,data={})=>request(`/architectures/${aid}/monitoring-summary`,{method:"POST",body:JSON.stringify(data)});
 export const getMonitoringIncidentSummary=(aid,data={})=>request(`/architectures/${aid}/incident-summary`,{method:"POST",body:JSON.stringify(data)});

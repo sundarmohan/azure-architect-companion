@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import ForeignKey, String, Text, select
+from sqlalchemy import CheckConstraint, ForeignKey, String, Text, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
@@ -25,6 +25,9 @@ Aggregation = Literal["average", "total"]
 
 class AzureMetricThreshold(Base):
     __tablename__ = "azure_metric_thresholds"
+    __table_args__ = (
+        CheckConstraint("consecutive_samples BETWEEN 1 AND 24", name="ck_metric_threshold_consecutive_samples"),
+    )
 
     client_id: Mapped[UUID] = mapped_column(ForeignKey("client_workspaces.id", ondelete="CASCADE"), primary_key=True)
     subscription_id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -34,6 +37,7 @@ class AzureMetricThreshold(Base):
     unit: Mapped[str | None] = mapped_column(String(40))
     direction: Mapped[str] = mapped_column(String(8))
     limit: Mapped[float]
+    consecutive_samples: Mapped[int] = mapped_column(default=1, server_default=text("1"))
 
 
 class ThresholdWrite(BaseModel):
@@ -43,6 +47,7 @@ class ThresholdWrite(BaseModel):
     aggregation: Aggregation
     direction: Literal["above", "below"]
     limit: float = Field(ge=-1e30, le=1e30, allow_inf_nan=False)
+    consecutive_samples: int = Field(default=1, ge=1, le=24)
 
 
 class ThresholdRead(ThresholdWrite):
@@ -58,7 +63,8 @@ class MetricChoice(BaseModel):
 
 
 class ThresholdAssessment(BaseModel):
-    status: Literal["breached", "within", "missing_sample", "unit_changed"]
+    status: Literal["breached", "within", "missing_sample", "unit_changed", "pending", "insufficient_samples"]
+    breach_streak: int = 0
     value: float | None = None
     sample_at: datetime | None = None
     freshness: Literal["recent", "stale", "retained", "incomplete"] | None = None
@@ -107,7 +113,7 @@ def evaluate_threshold(snapshot, threshold, series, now):
     choice, points = selected
     if choice.unit != threshold.unit:
         return ThresholdAssessment(status="unit_changed")
-    latest = None
+    samples = {}
     for point in points:
         value = point.get("value")
         if type(value) not in (int, float) or abs(value) > 1e30 or not isfinite(value):
@@ -116,18 +122,35 @@ def evaluate_threshold(snapshot, threshold, series, now):
             timestamp = datetime.fromisoformat(point["timestamp"])
         except (KeyError, TypeError, ValueError):
             continue
-        if timestamp.utcoffset() is not None and timestamp <= now and (latest is None or timestamp > latest[0]):
-            latest = timestamp, value
-    if latest is None:
+        if timestamp.utcoffset() is not None and timestamp <= now:
+            samples.setdefault(timestamp, value)
+    if not samples:
         return ThresholdAssessment(status="missing_sample")
-    timestamp, value = latest
+    timestamp = max(samples)
+    value = samples[timestamp]
     if snapshot.status != "synced":
         freshness = "retained" if snapshot.last_success_at else "incomplete"
     else:
         freshness = "stale" if now - timestamp > timedelta(hours=24) else "recent"
-    breached = value > threshold.limit if threshold.direction == "above" else value < threshold.limit
+    required = getattr(threshold, "consecutive_samples", 1)
+    def breaches(sample):
+        return sample > threshold.limit if threshold.direction == "above" else sample < threshold.limit
+
+    status = "within"
+    streak = 0
+    for index in range(required):
+        sample = samples.get(timestamp - timedelta(hours=index))
+        if sample is None:
+            status = "insufficient_samples"
+            break
+        if not breaches(sample):
+            status = "pending" if streak else "within"
+            break
+        streak += 1
+    else:
+        status = "breached"
     return ThresholdAssessment(
-        status="breached" if breached else "within", value=value, sample_at=timestamp, freshness=freshness,
+        status=status, breach_streak=streak, value=value, sample_at=timestamp, freshness=freshness,
     )
 
 

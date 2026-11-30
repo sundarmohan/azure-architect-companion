@@ -29,6 +29,7 @@ def test_collects_health_and_separates_average_from_total_counters():
             return httpx.Response(200, json={"value": [
                 {"name": {"value": "Percentage CPU"}, "supportedAggregationTypes": ["Average"]},
                 {"name": {"value": "Network In Total"}, "supportedAggregationTypes": ["Total"]},
+                {"name": {"value": "Network Out Total"}, "supportedAggregationTypes": ["Total"]},
             ]})
         aggregate = request.url.params["aggregation"]
         assert request.url.params["interval"] == "PT1H"
@@ -57,7 +58,8 @@ def test_collects_health_and_separates_average_from_total_counters():
     assert len(calls) == 4
     metric_urls = [url for url in calls if url.path.endswith("/metrics")]
     assert all("Available Memory Bytes" not in url.params["metricnames"] for url in metric_urls)
-    assert all("Network Out Total" not in url.params["metricnames"] for url in metric_urls)
+    assert any("Network Out Total" in url.params["metricnames"] for url in metric_urls)
+    assert resource["missing_metrics"] == [{"name": "Network Out Total", "aggregation": "total"}]
     assert [(metric["name"], metric["aggregation"], metric["points"][0]["value"])
             for metric in resource["metrics"]] == [
         ("Percentage CPU", "average", 42), ("Network In Total", "total", 42),

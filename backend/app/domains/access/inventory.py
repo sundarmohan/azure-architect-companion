@@ -29,6 +29,7 @@ class Resource(ResourceGroup):
     resource_group: str | None
     parent_azure_resource_id: str | None = None
     properties: dict = Field(default_factory=dict)
+    tags: dict[str, str] | None = None
 
 
 class InventoryRead(BaseModel):
@@ -94,6 +95,13 @@ def summarize_items(items, subscription_id, *, resources):
             if connections:
                 allowlisted["privateLinkServiceConnections"] = connections
             summary["properties"] = allowlisted
+            raw_tags = item.get("tags")
+            if isinstance(raw_tags, dict):
+                # Tags identify environment, criticality and standby/DR roles for monitoring decisions.
+                tags = {str(key)[:128]: value[:256] for key, value in list(raw_tags.items())[:30]
+                        if isinstance(value, str)}
+                if tags:
+                    summary["tags"] = tags
         indexed[arm_id.casefold()] = summary
     return [indexed[key] for key in sorted(indexed)]
 

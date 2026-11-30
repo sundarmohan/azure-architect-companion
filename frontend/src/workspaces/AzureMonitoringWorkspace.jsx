@@ -11,6 +11,19 @@ import AzureSnapshotWorkspace, { displayLabel, snapshotTime } from "./AzureSnaps
 import AzureDiagnostics from "./AzureDiagnostics";
 import AzureHealthIncidents from "./AzureHealthIncidents";
 import AzureMetricThreshold from "./AzureMetricThreshold";
+import {
+  CapacityRisk, MonitoringAlerts, MonitoringConfiguration, MonitoringOverview, UnusedResources,
+} from "./MonitoringIntelligence";
+import WorkspaceTabs from "./WorkspaceTabs";
+
+const MONITORING_TABS = [
+  ["health", "Resource health & performance"],
+  ["overview", "Overview"],
+  ["alerts", "Monitoring alerts"],
+  ["risk", "Capacity & predictive risk"],
+  ["unused", "Unused / Idle Resources"],
+  ["config", "Configuration & collection health"],
+];
 
 const NUMBER_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
 
@@ -180,6 +193,12 @@ function MonitoringResources({ snapshot, subscription, canAcknowledge, onAcknowl
           {selected.health_status && <div><dt>Health collection</dt><dd>{displayLabel(selected.health_status)}</dd></div>}
           {selected.metrics_status && <div><dt>Metrics collection</dt><dd>{displayLabel(selected.metrics_status)}</dd></div>}
         </dl>
+        {selected.missing_metrics?.length > 0 && <>
+          <h4>Metrics without samples in the saved collection</h4>
+          <ul>{selected.missing_metrics.map(({ name, aggregation }) =>
+            <li key={`${name}-${aggregation}`}>{name} ({displayLabel(aggregation)})</li>
+          )}</ul>
+        </>}
         {selected.metrics?.length ? <div className="account-form" key={selected.id}>{selected.metrics.map((metric) =>
           <MetricSeries key={`${metric.name}-${metric.aggregation || ""}`} metric={metric} />)}</div>
           : <p>No confirmed metrics were returned for this resource. Metrics collection state: {displayLabel(selected.metrics_status)}.</p>}
@@ -255,11 +274,19 @@ function MonitoringSchedule({ subscription }) {
 
 export default function AzureMonitoringWorkspace({ canRefresh, canManageSchedule }) {
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [tab, setTab] = useState("health");
 
   return <AzureSnapshotWorkspace title="Infrastructure Monitoring"
-    description="Review Azure availability and recent metrics for resources in the selected subscription."
+    description="Proactive monitoring of Azure health, performance, capacity, alerts and idle resources for the selected subscription."
     canRefresh={canRefresh} loadSnapshot={getAzureMonitoring} refreshSnapshot={refreshAzureMonitoring}>
     {(snapshot, subscription, setSnapshot) => <>
+      <WorkspaceTabs tabs={MONITORING_TABS} active={tab} onChange={setTab} label="Infrastructure Monitoring sections" />
+      {tab === "overview" && <MonitoringOverview key={subscription} subscription={subscription} canEdit={canRefresh} />}
+      {tab === "alerts" && <MonitoringAlerts key={subscription} subscription={subscription} canEdit={canRefresh} />}
+      {tab === "risk" && <CapacityRisk key={subscription} subscription={subscription} canEdit={canRefresh} />}
+      {tab === "unused" && <UnusedResources key={subscription} subscription={subscription} canEdit={canRefresh} />}
+      {tab === "config" && <MonitoringConfiguration key={subscription} subscription={subscription} canManage={canManageSchedule} />}
+      {tab === "health" && <>
       {canManageSchedule && <MonitoringSchedule subscription={subscription} />}
       <AzureMetricThreshold subscription={subscription} canManage={canManageSchedule} />
       {snapshot && <MonitoringResources snapshot={snapshot} subscription={subscription} canAcknowledge={canRefresh}
@@ -276,6 +303,7 @@ export default function AzureMonitoringWorkspace({ canRefresh, canManageSchedule
           </button>
         </div>
         {showDiagnostics && <AzureDiagnostics subscription={subscription} />}
+      </>}
       </>}
     </>}
   </AzureSnapshotWorkspace>;

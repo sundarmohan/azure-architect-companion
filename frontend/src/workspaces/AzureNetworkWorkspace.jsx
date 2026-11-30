@@ -3,6 +3,16 @@ import { Background, Controls, MarkerType, ReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { getAzureNetwork, refreshAzureNetwork } from "../services/api";
 import AzureSnapshotWorkspace, { displayLabel } from "./AzureSnapshotWorkspace";
+import WorkspaceTabs from "./WorkspaceTabs";
+import { IdentitySignals, IpIntelligence, NetworkExposure, TrafficAnalysis } from "./NetworkIntelligence";
+
+const NETWORK_TABS = [
+  ["inventory", "Inventory & topology"],
+  ["exposure", "Exposure"],
+  ["traffic", "Traffic analysis"],
+  ["ips", "IP intelligence"],
+  ["identity", "Identity & email signals"],
+];
 
 const MAX_TOPOLOGY_NEIGHBORS = 16;
 const PAGE_SIZE = 20;
@@ -152,12 +162,27 @@ function NetworkResources({ snapshot }) {
 }
 
 export default function AzureNetworkWorkspace({ canRefresh }) {
+  const [tab, setTab] = useState("inventory");
+  const [selectedIp, setSelectedIp] = useState("");
+  const openIp = (ip) => {
+    setSelectedIp(ip);
+    setTab("ips");
+  };
   return <AzureSnapshotWorkspace title="Network Intelligence"
-    description="Inspect Azure network configuration and relationships from the selected subscription."
+    description="Network inventory, topology, exposure, traffic, IP intelligence and identity signals for the selected subscription."
     canRefresh={canRefresh} loadSnapshot={getAzureNetwork} refreshSnapshot={refreshAzureNetwork}>
-    {(snapshot) => snapshot && <>
-      <NetworkPosture resources={snapshot.resources || []} links={snapshot.links || []} />
-      <NetworkResources snapshot={snapshot} />
+    {(snapshot, subscription) => <>
+      <WorkspaceTabs tabs={NETWORK_TABS} active={tab} onChange={setTab} label="Network Intelligence sections" />
+      {tab === "inventory" && snapshot && <>
+        <NetworkPosture resources={snapshot.resources || []} links={snapshot.links || []} />
+        <NetworkResources snapshot={snapshot} />
+      </>}
+      {tab === "exposure" && <NetworkExposure key={subscription} subscription={subscription} />}
+      {tab === "traffic" && <TrafficAnalysis key={subscription} subscription={subscription} canQuery={canRefresh}
+        onSelectIp={openIp} />}
+      {tab === "ips" && <IpIntelligence key={subscription} subscription={subscription} canEdit={canRefresh}
+        selectedIp={selectedIp} onSelectIp={setSelectedIp} />}
+      {tab === "identity" && <IdentitySignals key={subscription} subscription={subscription} />}
     </>}
   </AzureSnapshotWorkspace>;
 }

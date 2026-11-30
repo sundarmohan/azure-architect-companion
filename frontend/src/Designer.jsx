@@ -29,6 +29,8 @@ import {
   listSubscriptions,
   createSubscription,
   discoverAzureResources,
+  getAzureDiscoveryPreview,
+  importAzureDiscoveryResources,
   validateRelationship,
   estimateArchitectureCost,
   getSettingsOverview,
@@ -327,6 +329,8 @@ export default function Designer({ architecture, onBack, scopedAzure = false, ca
   const [discoverySummary, setDiscoverySummary] = useState(null);
   const [discoverySubscriptionId, setDiscoverySubscriptionId] = useState("");
   const [discoveryLoading, setDiscoveryLoading] = useState(false);
+  const [discoveryPreview, setDiscoveryPreview] = useState(null);
+  const [selectedDiscoveryResources, setSelectedDiscoveryResources] = useState([]);
   const [azureIntegration, setAzureIntegration] = useState(null);
   const [catalog, setCatalog] = useState([]);
   const [capabilities, setCapabilities] = useState([]);
@@ -1000,9 +1004,40 @@ export default function Designer({ architecture, onBack, scopedAzure = false, ca
         subscription_id: discoverySubscriptionId,
       });
       setDiscoverySummary(summary);
+      if (summary.success && summary.job_id) {
+        const preview = await getAzureDiscoveryPreview(architecture.id, summary.job_id);
+        setDiscoveryPreview(preview);
+        setSelectedDiscoveryResources(preview.resources.map((item) => item.id));
+      } else {
+        setDiscoveryPreview(null);
+        setSelectedDiscoveryResources([]);
+      }
       if (!summary.success && summary.message) {
         setError(summary.message);
       }
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setDiscoveryLoading(false);
+    }
+  }
+
+  async function importDiscoveryPreview() {
+    if (!discoveryPreview || selectedDiscoveryResources.length === 0) {
+      setError("Select at least one discovered resource to import");
+      return;
+    }
+    setDiscoveryLoading(true);
+    setError("");
+    try {
+      const summary = await importAzureDiscoveryResources(
+        architecture.id,
+        discoveryPreview.job.id,
+        selectedDiscoveryResources,
+      );
+      setDiscoverySummary(summary);
+      setDiscoveryPreview(null);
+      setSelectedDiscoveryResources([]);
       await load();
     } catch (e) {
       setError(e.message);
@@ -1322,11 +1357,33 @@ export default function Designer({ architecture, onBack, scopedAzure = false, ca
             {discoverySummary && (
               <div className="hierarchy-item">
                 {discoverySummary.success
-                  ? `Discovered ${discoverySummary.resources_discovered} resources (${discoverySummary.resources_created} new, ${discoverySummary.resources_updated} updated)`
+                  ? (discoveryPreview
+                    ? `Preview ready: ${discoverySummary.resources_discovered} resources. Select resources before import.`
+                    : `Imported ${discoverySummary.resources_created} new and ${discoverySummary.resources_updated} updated resources`)
                   : `Discovery: ${discoverySummary.connection_state}`}
                 {discoverySummary.discovered_subscription_name
                   ? ` • ${discoverySummary.discovered_subscription_name}`
                   : ""}
+              </div>
+            )}
+            {discoveryPreview && (
+              <div className="discovery-preview">
+                {discoveryPreview.resources.map((item) => (
+                  <label className="hierarchy-item" key={item.id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedDiscoveryResources.includes(item.id)}
+                      disabled={discoveryLoading}
+                      onChange={(event) => setSelectedDiscoveryResources((current) => event.target.checked
+                        ? [...current, item.id]
+                        : current.filter((id) => id !== item.id))}
+                    />
+                    <span>{item.name}<small>{item.resource_type} · {item.resource_group_name || "No resource group"}</small></span>
+                  </label>
+                ))}
+                <button onClick={importDiscoveryPreview} disabled={discoveryLoading || selectedDiscoveryResources.length === 0}>
+                  {discoveryLoading ? "Importing..." : `Import selected (${selectedDiscoveryResources.length})`}
+                </button>
               </div>
             )}
           </div>
