@@ -46,7 +46,8 @@ async def run_job(client_id, subscription_id, generation, include_security):
         kinds = (*KINDS, "security") if include_security else KINDS
         if await utilization_due(db, client_id, subscription_id):
             kinds = (*kinds, "utilization")
-        await refresh_observations(db, client_id, subscription_id, kinds, schedule_generation=generation)
+        if not await refresh_observations(db, client_id, subscription_id, kinds, schedule_generation=generation):
+            return  # schedule disabled, replaced or its connection changed: do not reuse old credentials
         context = await observation_context(db, client_id, subscription_id)
         if context is not None:
             await evaluate_traffic_sources(db, client_id, subscription_id, context.credentials)

@@ -65,10 +65,25 @@ jobs:
       - name: Validate Alembic migration chain
         working-directory: backend
         run: |
-          alembic heads
+          set -eu
+          test "$(alembic heads | awk 'NF {print $1}' | wc -l)" = 1
           alembic history
+          # Production path for this release: 0036 -> head, then the rollback downgrade
+          # used by deploy/deploy.sh, then the upgrade again.
+          alembic upgrade 0036_azure_collection_state
+          alembic upgrade head
+          alembic downgrade 0036_azure_collection_state
+          test "$(alembic current | awk 'NF {print $1}')" = 0036_azure_collection_state
           alembic upgrade head
           alembic current
+      - name: Report model and migration drift
+        working-directory: backend
+        continue-on-error: true
+        run: alembic check
+      - name: Check deployment script
+        run: |
+          bash -n deploy/deploy.sh
+          shellcheck --severity=error deploy/deploy.sh
       - name: Run backend tests
         working-directory: backend
         run: pytest -v --tb=short

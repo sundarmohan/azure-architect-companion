@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.access.azure import connection_values, select_subscription
@@ -40,13 +40,18 @@ def add_event(db, alert, kind, *, from_status=None, to_status=None, actor_id=Non
 
 async def publish_signals(db: AsyncSession, client_id: UUID, subscription_id: UUID, source_kind: str,
                           signals: list[Signal], *, now: datetime | None = None, cooldown_minutes: int = 60,
-                          complete: bool = True) -> dict:
+                          complete: bool = True, retain: frozenset[str] | set[str] = frozenset()) -> dict:
     """Create, update, reopen and auto-resolve alerts for one evaluation source.
 
     `complete=False` means the evidence was partial; existing alerts are then never auto-resolved
-    because missing evidence must not be read as a recovered condition.
+    because missing evidence must not be read as a recovered condition. `retain` lists dedup keys whose
+    evidence is stale in this evaluation; they are neither updated nor counted as cleared.
     """
     now = now or datetime.now(timezone.utc)
+    # Serialize publishers for one scope: row locks cannot cover alerts that do not exist yet, and two
+    # concurrent evaluations would otherwise both insert the same active dedup key.
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:scope))"),
+                     {"scope": f"monitoring-alerts:{client_id}:{subscription_id}"})
     unique: dict[str, Signal] = {}
     for signal in signals[:MAX_SIGNALS]:
         current = unique.get(signal.dedup_key)
@@ -71,7 +76,7 @@ async def publish_signals(db: AsyncSession, client_id: UUID, subscription_id: UU
             alert = recent_resolved[key]
             add_event(db, alert, "reopened", from_status="resolved", to_status="new",
                       note="The condition returned within the cooldown period.")
-            alert.status, alert.resolved_at = "new", None
+            alert.status, alert.resolved_at, alert.updated_at = "new", None, now
             counts["reopened"] += 1
         if alert is None:
             alert = MonitoringAlert(
@@ -96,13 +101,14 @@ async def publish_signals(db: AsyncSession, client_id: UUID, subscription_id: UU
         alert.title, alert.summary = signal.title[:300], signal.summary
         alert.evidence, alert.recommendation = signal.evidence, signal.recommendation
         alert.detection_method = signal.method
-        alert.last_detected_at, alert.updated_at = now, now
+        # updated_at is the optimistic-lock token for user edits; repeat detections only move last_detected_at.
+        alert.last_detected_at = now
         alert.occurrence_count += 1
         alert.clear_count = 0
         counts["updated"] += 1
     if complete:
         for key, alert in active.items():
-            if key in unique:
+            if key in unique or key in retain:
                 continue
             alert.clear_count += 1
             if alert.clear_count >= CLEAR_EVALUATIONS:
@@ -296,6 +302,11 @@ async def update_alert(alert_id: UUID, payload: AlertUpdate, request: Request, s
             raise HTTPException(409, f"An alert cannot move from {alert.status} to {payload.status}")
         if payload.status in {"resolved", "closed"} and not payload.note:
             raise HTTPException(422, "A resolution note is required")
+        if payload.status in ACTIVE and alert.status not in ACTIVE and await db.scalar(select(MonitoringAlert.id).where(
+            MonitoringAlert.client_id == alert.client_id, MonitoringAlert.subscription_id == alert.subscription_id,
+            MonitoringAlert.dedup_key == alert.dedup_key, MonitoringAlert.status.in_(ACTIVE),
+        ).limit(1)):
+            raise HTTPException(409, "A newer active alert already tracks this condition")
         add_event(db, alert, "status_changed", from_status=alert.status, to_status=payload.status,
                   actor_id=actor.id, note=payload.note)
         alert.status = payload.status

@@ -754,8 +754,10 @@ function ThresholdRules({ subscription, canManage }) {
     try {
       rules.setData(await action());
       setMessage(success);
+      return true;
     } catch (failure) {
       if (failure.name !== "AbortError") setError(failure.message);
+      return false;
     }
   }
 
@@ -768,7 +770,9 @@ function ThresholdRules({ subscription, canManage }) {
       warning: form.warning === "" ? null : Number(form.warning), critical: Number(form.critical),
       consecutive_samples: Number(form.consecutive_samples),
     };
-    run(() => createThresholdRule(subscription, payload), "Threshold rule created.").then(() => setForm(EMPTY_RULE));
+    run(() => createThresholdRule(subscription, payload), "Threshold rule created.").then((saved) => {
+      if (saved) setForm(EMPTY_RULE);
+    });
   }
 
   return <div className="account-form">

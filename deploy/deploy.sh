@@ -11,10 +11,47 @@ test -s .env
 
 release="releases/$RELEASE_ID"
 state="$release/previous-image"
+revision_state="$release/previous-revision"
+backup_dir="$release/database-backup"
 candidate="$DOCKER_IMAGE:$IMAGE_TAG"
 export MONITORAI_IMAGE_REF="$candidate"
 existing=(docker compose --env-file .env -f docker-compose.yml)
 compose=(docker compose --project-directory "$PWD" --env-file .env -f "$release/docker-compose.yml")
+
+# Approved schema transitions (see deploy/PRODUCTION_DATABASE_MIGRATION.md).
+# Prints the revision that application rollback must downgrade to, or "-" when
+# rollback restores only the previous image. Every other transition is refused.
+migration_plan() {
+    case "$1>$2" in
+        "0020_assessment_records>0036_azure_collection_state") echo "-" ;;
+        # 0037-0039 only add tables, one defaulted column and one check constraint.
+        # The previous image runs "alembic upgrade head" at startup and cannot start
+        # on a revision it does not know, so rollback downgrades to 0036 first.
+        "0036_azure_collection_state>0039_monitoring_intel") echo "0036_azure_collection_state" ;;
+        *) return 1 ;;
+    esac
+}
+
+backup_database() {
+    local backup="$backup_dir/$1.dump"
+    local checksum="$backup.sha256"
+    mkdir -p "$backup_dir" || return 1
+    chmod 700 "$backup_dir" || return 1
+    test ! -e "$backup" && test ! -e "$checksum" || return 1
+    "${existing[@]}" exec -T postgres sh -ec \
+        'pg_dump --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --format=custom --no-owner --no-privileges' \
+        > "$backup" || return 1
+    test -s "$backup" || return 1
+    chmod 600 "$backup" || return 1
+    "${existing[@]}" exec -T postgres pg_restore --list < "$backup" >/dev/null || return 1
+    (cd "$backup_dir" && sha256sum "$(basename "$backup")" > "$(basename "$checksum")") || return 1
+    chmod 600 "$checksum" || return 1
+    (cd "$backup_dir" && sha256sum --check "$(basename "$checksum")") || return 1
+}
+
+candidate_revision() {
+    "${compose[@]}" run --rm --no-deps -T app alembic current | awk 'NF {print $1}'
+}
 
 rollback() {
     test -s "$state" || return 0
@@ -29,6 +66,20 @@ rollback() {
             return 1
         fi
     fi
+    if [[ -s "$revision_state" ]]; then
+        local target
+        target=$(cat "$revision_state")
+        "${compose[@]}" stop app || return 1
+        if ! backup_database "monitorai-before-rollback-to-$target" ||
+            ! "${compose[@]}" run --rm --no-deps -T app alembic downgrade "$target" ||
+            [[ "$(candidate_revision)" != "$target" ]]; then
+            echo "Schema downgrade to $target failed. Restarting the candidate image; operator recovery required." >&2
+            "${compose[@]}" up -d --no-deps --pull never --wait --wait-timeout 180 app || true
+            return 1
+        fi
+        rm -f "$revision_state"
+        echo "Database schema downgraded to $target"
+    fi
     MONITORAI_IMAGE_REF="$previous" "${compose[@]}" up -d --no-deps --pull never --wait --wait-timeout 180 app || return 1
     curl -fsS http://127.0.0.1:8003/health || return 1
     rm -f "$state"
@@ -37,7 +88,7 @@ rollback() {
 
 case "${1:-deploy}" in
     rollback) rollback; exit ;;
-    finalize) rm -f "$state"; exit ;;
+    finalize) rm -f "$state" "$revision_state"; exit ;;
     deploy) ;;
     *) exit 2 ;;
 esac
@@ -56,31 +107,21 @@ docker image inspect "$previous" >/dev/null
 
 current=$("${existing[@]}" exec -T app alembic current | awk 'NF {print $1}')
 head=$("${compose[@]}" run --rm --no-deps -T app alembic heads | awk 'NF {print $1}')
+echo "Database revision: ${current:-none}; candidate head: ${head:-none}"
+rollback_revision=""
 if [[ -z "$current" || "$current" != "$head" ]]; then
-    if [[ "$current" != "0020_assessment_records" || "$head" != "0036_azure_collection_state" ]]; then
+    if ! plan=$(migration_plan "$current" "$head"); then
         echo "Schema-changing release requires a migration plan that preserves rollback compatibility." >&2
         exit 1
     fi
+    if [[ "$plan" != "-" ]]; then
+        rollback_revision="$plan"
+    fi
 
-    backup_dir="$release/database-backup"
-    backup="$backup_dir/monitorai-before-0036.dump"
-    checksum="$backup.sha256"
-    mkdir -p "$backup_dir"
-    chmod 700 "$backup_dir"
-    test ! -e "$backup" && test ! -e "$checksum"
-
-    "${existing[@]}" exec -T postgres sh -ec \
-        'pg_dump --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --format=custom --no-owner --no-privileges' \
-        > "$backup"
-    test -s "$backup"
-    chmod 600 "$backup"
-    "${existing[@]}" exec -T postgres pg_restore --list < "$backup" >/dev/null
-    (cd "$backup_dir" && sha256sum "$(basename "$backup")" > "$(basename "$checksum")")
-    chmod 600 "$checksum"
-    (cd "$backup_dir" && sha256sum --check "$(basename "$checksum")")
+    backup_database "monitorai-before-$head"
 
     "${compose[@]}" run --rm --no-deps -T app alembic upgrade head
-    migrated=$("${compose[@]}" run --rm --no-deps -T app alembic current | awk 'NF {print $1}')
+    migrated=$(candidate_revision)
     if [[ "$migrated" != "$head" ]]; then
         echo "Database migration did not reach the candidate Alembic head." >&2
         exit 1
@@ -90,6 +131,9 @@ else
 fi
 
 printf '%s\n' "$previous" > "$state"
+if [[ -n "$rollback_revision" ]]; then
+    printf '%s\n' "$rollback_revision" > "$revision_state"
+fi
 trap 'result=$?; if (( result != 0 )); then rollback || echo "Rollback requires operator recovery" >&2; fi; exit "$result"' EXIT
 "${compose[@]}" up -d --no-deps --pull never --wait --wait-timeout 180 app
 app=$("${compose[@]}" ps -q app)

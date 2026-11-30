@@ -205,14 +205,16 @@ async def evaluate_subscription(db: AsyncSession, client_id: UUID, subscription_
 
     if "monitoring" in kinds and usable("monitoring"):
         resources = context.resources("monitoring")
-        _, signals = engine.evaluate_rules(resources, context.rules, settings["use_default_thresholds"], now,
-                                           context.critical_ids, context.environments)
+        evaluations, signals = engine.evaluate_rules(resources, context.rules, settings["use_default_thresholds"],
+                                                     now, context.critical_ids, context.environments)
+        held = {item["hold_key"] for item in evaluations if item.get("hold_key")}
         signals += engine.health_signals(resources, context.critical_ids, now)
         if settings["anomaly_enabled"]:
             anomalies = engine.detect_anomalies(resources, settings["anomaly_sensitivity"], context.critical_ids)
             signals += engine.anomaly_signals(anomalies, context.by_id("monitoring"))
         results["monitoring"] = await publish_signals(db, client_id, subscription_id, "monitoring", signals, now=now,
-                                                      cooldown_minutes=cooldown, complete=complete("monitoring"))
+                                                      cooldown_minutes=cooldown, complete=complete("monitoring"),
+                                                      retain=held)
     if "network" in kinds and usable("network"):
         snapshot = context.observations["network"]
         findings = engine.exposure_findings(snapshot.payload.get("resources", []), snapshot.payload.get("links", []))
@@ -668,8 +670,8 @@ async def review_unused(resource_key: str, payload: UnusedReviewWrite, request: 
 
 
 @router.get("/monitoring/collection-health")
-async def collection_health(subscription_id: UUID | None = None, client_id: UUID = Depends(client_access),
-                            db: AsyncSession = Depends(get_db)):
+async def collection_health(request: Request, subscription_id: UUID | None = None,
+                            client_id: UUID = Depends(client_access), db: AsyncSession = Depends(get_db)):
     from .observation_worker import WORKER_STATS
     selected = await selected_subscription(db, client_id, subscription_id)
     context = await load_context(db, client_id, selected)
@@ -695,7 +697,9 @@ async def collection_health(subscription_id: UUID | None = None, client_id: UUID
             "issue": engine.FAILURE_TEXT.get(row.status) if row else None,
         })
     coverage = engine.telemetry_coverage(context.resources("monitoring"), now)
-    database_bytes = await db.scalar(text("SELECT pg_database_size(current_database())"))
+    # Whole-database size spans every client, so only platform administrators see it.
+    database_bytes = (await db.scalar(text("SELECT pg_database_size(current_database())"))
+                      if request.state.account.is_platform_admin else None)
     alert_rows = await db.scalar(select(func.count()).select_from(MonitoringAlert).where(
         MonitoringAlert.client_id == client_id))
     rss = None

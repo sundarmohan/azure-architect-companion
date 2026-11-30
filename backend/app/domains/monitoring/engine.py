@@ -101,8 +101,12 @@ class Signal:
 
     @property
     def dedup_key(self) -> str:
-        parts = [self.category, *[str(part).casefold() for part in self.key_parts]]
-        return sha256(json.dumps(parts).encode()).hexdigest()
+        return signal_key(self.category, *self.key_parts)
+
+
+def signal_key(category: str, *key_parts) -> str:
+    parts = [category, *[str(part).casefold() for part in key_parts]]
+    return sha256(json.dumps(parts).encode()).hexdigest()
 
 
 def stable_key(*parts) -> str:
@@ -417,12 +421,16 @@ def evaluate_rules(resources: list[dict], rules: list[ThresholdRule], use_defaul
                 "breach_streak": streak, "latest_value": latest,
                 "latest_at": latest_at.isoformat() if latest_at else None, "stale": stale,
             })
-            if level is None or stale:
+            category = metric_category(resource, metric)
+            if stale:
+                # Old samples are missing evidence, not recovery: keep any open alert as it is.
+                evaluations[-1]["hold_key"] = signal_key(category, rid, metric, aggregation)
+                continue
+            if level is None:
                 continue
             severity = "high" if level == "critical" else "medium"
             if critical_resource or is_production(environment):
                 severity = raise_severity(severity)
-            category = metric_category(resource, metric)
             unit = series.get("unit") or ""
             comparison = "above" if rule.direction == "above" else "below"
             problem = (f"{metric} on {resource_label(resource)} has been {comparison} the {level} threshold "

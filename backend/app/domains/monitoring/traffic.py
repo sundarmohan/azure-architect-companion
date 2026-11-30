@@ -235,6 +235,14 @@ def parse_sections(body) -> tuple[str, dict[str, list[TrafficRow]]]:
     return "provider_error", sections
 
 
+def normalize_ip(value: str) -> str | None:
+    """Canonical address text (zone/scope ID removed) so stored keys match validated lookups."""
+    try:
+        return str(ip_address(str(value).split("%", 1)[0].strip()))
+    except ValueError:
+        return None
+
+
 def ip_scope(value: str) -> str | None:
     try:
         parsed = ip_address(value)
@@ -271,9 +279,11 @@ def analyze(source: str, range_key: str, sections: dict[str, list[TrafficRow]],
     previous = periods.get("previous", TrafficRow(key="previous"))
     sources = []
     for row in sections["source"]:
-        scope = ip_scope(row.key)
-        if scope is None:
+        key = normalize_ip(row.key)
+        if key is None:
             continue
+        row = row.model_copy(update={"key": key})
+        scope = ip_scope(key)
         auto, indicators = classify_ip(row, current.requests)
         sources.append(IpSummary(**row.model_dump(), scope=scope, auto_classification=auto, indicators=indicators,
                                  classification=manual.get(row.key)))
@@ -450,15 +460,22 @@ def source_kind_for(resource_id: str, source: str) -> str:
     return f"traffic:{stable_key(resource_id, source)[:48]}"
 
 
+SCHEDULED_RANGE = "1h"
+
+
 async def record_traffic(db, client_id, subscription_id, result: TrafficResult, resource: dict, cooldown: int):
-    """Persist IP summaries and publish traffic alerts in their own transaction."""
-    if result.status not in {"ok", "partial_failure"}:
+    """Persist IP summaries and publish traffic alerts in their own transaction.
+
+    Only the scheduled window (1 hour, all IPs) maintains alerts and IP counters, so an ad-hoc query over a
+    different range or a single IP cannot overwrite evidence or auto-resolve the scheduled alerts.
+    """
+    if result.status not in {"ok", "partial_failure"} or result.range != SCHEDULED_RANGE or result.ip is not None:
         return {}
     now = datetime.now(timezone.utc)
     await store_ip_records(db, client_id, subscription_id, result, now)
     counts = await publish_signals(db, client_id, subscription_id, source_kind_for(result.resource_id, result.source),
                                    traffic_signals(result, resource), now=now, cooldown_minutes=cooldown,
-                                   complete=result.status == "ok" and result.ip is None)
+                                   complete=result.status == "ok")
     await db.commit()
     return counts
 
@@ -499,7 +516,7 @@ async def evaluate_traffic_sources(db: AsyncSession, client_id: UUID, subscripti
             continue
         manual = await manual_classifications(db, client_id, subscription_id)
         await db.rollback()
-        result = await query_traffic(credentials, resource["id"], item["source"], "1h", manual=manual)
+        result = await query_traffic(credentials, resource["id"], item["source"], SCHEDULED_RANGE, manual=manual)
         try:
             await record_traffic(db, client_id, subscription_id, result, resource, cooldown)
         except Exception as error:  # keep other sources running

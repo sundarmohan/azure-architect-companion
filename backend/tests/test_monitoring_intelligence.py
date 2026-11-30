@@ -67,8 +67,12 @@ def test_critical_resource_and_production_raise_severity():
 
 def test_stale_samples_do_not_alert():
     resource = vm([95, 95, 95])
-    _, signals = engine.evaluate_rules([resource], [], True, NOW + timedelta(hours=6), set(), {})
+    evaluations, signals = engine.evaluate_rules([resource], [], True, NOW + timedelta(hours=6), set(), {})
     assert signals == []
+    # Stale evidence holds an open alert instead of counting as recovery.
+    _, fresh = engine.evaluate_rules([resource], [], True, NOW, set(), {})
+    held = {item.get("hold_key") for item in evaluations}
+    assert fresh and {signal.dedup_key for signal in fresh} <= held
 
 
 def test_dedup_key_is_stable_and_case_insensitive():

@@ -63,9 +63,10 @@ async def read_feed(http, token, path, params):
         return {401: "authentication_failure", 403: "permission_failure", 400: "unsupported",
                 404: "unsupported"}.get(response.status_code, "provider_error"), []
     try:
-        rows = response.json().get("value")
+        body = response.json()
     except ValueError:
         return "provider_error", []
+    rows = body.get("value") if isinstance(body, dict) else None
     return "synced", [row for row in rows if isinstance(row, dict)][:200] if isinstance(rows, list) else []
 
 
@@ -247,7 +248,9 @@ async def identity_signals(request: Request, subscription_id: UUID | None = None
     status = "synced" if len(synced) == len(FEEDS) else ("partial_failure" if synced else next(iter(statuses.values())))
     audit(db, "read_identity_signals", account, client_id, selected, "success" if synced else "failed")
     result = correlate(rows["risky_users"], rows["risk_detections"], rows["security_alerts"], observed)
-    if synced:
+    # Only the standard 7-day look-back maintains the shared alerts, and only for editors: a viewer's read,
+    # or a shorter/longer window, must not create or auto-resolve alerts.
+    if synced and days == 7 and getattr(request.state, "client_role", None) in {"admin", "editor"}:
         await publish_signals(db, client_id, selected_id, "identity", identity_signals_for_alerts(result),
                               cooldown_minutes=cooldown, complete=status == "synced")
     await db.commit()
