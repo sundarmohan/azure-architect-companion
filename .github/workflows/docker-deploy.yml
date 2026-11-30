@@ -24,7 +24,7 @@ env:
   IMAGE_NAME: ghcr.io/sundarmohan/azure-architect-companion
 
 concurrency:
-  group: monitorai-v22-${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.deploy == true && 'deployment' || github.ref }}
+  group: monitorai-v22-${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == true)) && 'deployment' || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -98,10 +98,9 @@ jobs:
     needs:
       - backend-test
       - frontend-test
-    # Pushes only run tests. Deployment is manual: run this workflow on main with deploy=true.
     if: >-
       github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' && inputs.deploy == true
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == true))
     runs-on: ubuntu-latest
     permissions:
       contents: read

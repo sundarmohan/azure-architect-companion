@@ -573,6 +573,9 @@ class AzureResourceDiscoveryService:
                     ))):
                 pending_relationships.append(hint)
 
+        if pending_parent_links:
+            # New resources receive their primary keys at flush; link parents only after IDs exist.
+            await db.flush()
         for child_azure_id, parent_azure_id in pending_parent_links:
             child = resources_by_azure.get(child_azure_id.lower())
             parent = resources_by_azure.get(parent_azure_id.lower())
