@@ -520,3 +520,5 @@ body { background: var(--c-bg); color: var(--c-text); }
 .app-main .card:has(> label:only-child > select) { padding: var(--space-2) var(--space-3); }
 .app-main .card:has(> label:only-child > select) > label { display: flex; align-items: center; gap: var(--space-2); max-width: none; }
 .app-main .card:has(> label:only-child > select) > label > select { width: auto; max-width: min(360px, 100%); }
+
+.app-main .notice { padding: var(--space-2) var(--space-3); border: 1px solid #f4d7a6; border-radius: var(--radius); background: var(--c-warn-bg); color: var(--c-warn); font-size: 13px; }

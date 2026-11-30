@@ -25,7 +25,8 @@ function DependencyEvidence() {
     <p>Read the first 20 alerts for the configured repository. The connection needs read access to Dependabot alerts.</p>
     <div><button type="button" disabled={busy} onClick={load}>{busy ? "Loading alerts..." : "Load dependency alerts"}</button></div>
     {error && <p className="error" role="alert">{error}</p>}
-    {result && <>
+    {result && result.status && result.status !== "ok" && <p className="notice" role="status">{result.message}</p>}
+    {result && (!result.status || result.status === "ok") && <>
       <p>{result.repository} | Collected {snapshotTime(result.collected_at)}</p>
       {result.alerts.length ? <ul className="design-list">{result.alerts.map((alert) => <li key={alert.number}>
         <strong>{alert.package || "Dependency alert"}</strong>

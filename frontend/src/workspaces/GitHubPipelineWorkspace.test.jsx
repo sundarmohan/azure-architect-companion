@@ -1,10 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { getDevSecOpsFindings, getGitHubPipeline, importDevSecOpsFindings } from "../services/api";
+import { getDevSecOpsFindings, getGitHubDependencyAlerts, getGitHubPipeline, importDevSecOpsFindings } from "../services/api";
 import GitHubPipelineWorkspace from "./GitHubPipelineWorkspace";
 
 vi.mock("../services/api", () => ({
   getDevSecOpsFindings: vi.fn(),
+  getGitHubDependencyAlerts: vi.fn(),
   getGitHubPipeline: vi.fn(),
   importDevSecOpsFindings: vi.fn(),
 }));
@@ -50,4 +51,16 @@ it("rejects raw fields before import and refreshes the saved findings page", asy
   fireEvent.click(screen.getByRole("button", { name: "Import findings" }));
   expect(await screen.findByText("Review the affected image.")).toBeInTheDocument();
   expect(importDevSecOpsFindings).toHaveBeenCalledWith({ findings: [finding] });
+});
+
+it("explains why dependency alerts are unavailable instead of failing", async () => {
+  getGitHubDependencyAlerts.mockResolvedValue({
+    status: "not_configured", repository: null, alerts: [], collected_at: null,
+    message: "Configure a GitHub repository to review dependency alerts.",
+  });
+  render(<GitHubPipelineWorkspace />);
+  fireEvent.click(screen.getByRole("button", { name: "Load dependency alerts" }));
+  const message = await screen.findByText("Configure a GitHub repository to review dependency alerts.");
+  expect(message).toHaveAttribute("role", "status");
+  expect(message).not.toHaveClass("error");
 });

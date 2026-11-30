@@ -144,12 +144,24 @@ async def dependency_alerts(request: Request, client_id: UUID = Depends(client_a
                             db: AsyncSession = Depends(get_db)):
     connection = await db.get(GitHubConnection, client_id)
     if not connection:
-        raise HTTPException(404, "Configure a GitHub repository to review dependency alerts.")
+        # An expected state, not a failure: report it without an HTTP error.
+        return {"status": "not_configured", "repository": None, "alerts": [], "collected_at": None,
+                "message": "Configure a GitHub repository to review dependency alerts."}
     owner, repository, ciphertext = connection.owner, connection.repository, connection.ciphertext
     token = connection_token(connection)
     await db.rollback()
     try:
-        payload = await read_github_json(owner, repository, "dependabot/alerts", token)
+        try:
+            payload = await read_github_json(owner, repository, "dependabot/alerts", token)
+        except HTTPException as failure:
+            if failure.status_code != 404:
+                raise
+            await confirm_connection(db, request, client_id, ciphertext)
+            return {"status": "unavailable", "repository": f"{owner}/{repository}", "alerts": [],
+                    "collected_at": datetime.now(timezone.utc),
+                    "message": ("GitHub did not return Dependabot alerts for this repository. Enable Dependabot alerts "
+                                "(repository Settings > Code security) and give the connection token read access "
+                                "to Dependabot alerts.")}
         if not isinstance(payload, list):
             raise ValueError("Unexpected alert list")
         alerts = []
@@ -173,7 +185,8 @@ async def dependency_alerts(request: Request, client_id: UUID = Depends(client_a
     except (AttributeError, KeyError, TypeError, httpx.HTTPError, ValueError):
         raise HTTPException(502, "GitHub dependency evidence could not be read.") from None
     await confirm_connection(db, request, client_id, ciphertext)
-    return {"repository": f"{owner}/{repository}", "alerts": alerts, "collected_at": datetime.now(timezone.utc)}
+    return {"status": "ok", "repository": f"{owner}/{repository}", "alerts": alerts,
+            "collected_at": datetime.now(timezone.utc)}
 
 
 @router.get("/github/runs", response_model=PipelineRead)

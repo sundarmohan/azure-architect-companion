@@ -81,7 +81,9 @@ def test_github_pipeline_is_scoped_and_returns_only_selected_metadata(monkeypatc
         other = client.post("/api/auth/clients", headers=WRITE, json={"name": str(uuid4())}).json()["client_id"]
         assert client.get(path, headers={**WRITE, "X-Client-ID": other}, params=params).status_code == 200
         assert calls[-1] == ("octocat", "hello-world", None)
-        assert client.get(dependencies, headers={**WRITE, "X-Client-ID": other}).status_code == 404
+        unconfigured = client.get(dependencies, headers={**WRITE, "X-Client-ID": other})
+        assert unconfigured.status_code == 200 and unconfigured.json()["status"] == "not_configured"
+        assert unconfigured.json()["alerts"] == []
         assert client.get(path, headers=headers, params={**params, "repository": "different"}).status_code == 200
         assert calls[-1] == ("octocat", "different", None)
         assert client.delete(connection, headers=headers).status_code == 204
