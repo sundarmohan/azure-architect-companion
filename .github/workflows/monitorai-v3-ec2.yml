@@ -1,9 +1,6 @@
 name: MonitorAI V3 EC2 release
 
 on:
-  push:
-    branches: ["codex/monitorai-v3-release"]
-    paths: [".github/workflows/monitorai-v3-ec2.yml", "monitorai-v3/**"]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +12,7 @@ concurrency:
 
 jobs:
   preflight:
-    if: github.ref == 'refs/heads/codex/monitorai-v3-release'
+    if: github.ref == 'refs/heads/main'
     name: Verify EC2 target and capacity
     runs-on: ubuntu-latest
     environment: Dev
