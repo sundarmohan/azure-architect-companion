@@ -1,0 +1,99 @@
+name: monitorai-v3-dev
+
+x-app: &app
+  build:
+    context: .
+  image: monitorai-v3:dev-local
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  networks:
+    - database
+
+services:
+  db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: monitorai_v3_dev
+      POSTGRES_USER: monitorai_v3_bootstrap
+      POSTGRES_PASSWORD: ${MONITORAI_V3_DB_ADMIN_PASSWORD:?Set a dedicated V3 bootstrap password}
+      MONITORAI_V3_DB_MIGRATOR_PASSWORD: ${MONITORAI_V3_DB_MIGRATOR_PASSWORD:?Set a dedicated V3 migrator password}
+      MONITORAI_V3_DB_WEB_PASSWORD: ${MONITORAI_V3_DB_WEB_PASSWORD:?Set a dedicated V3 web password}
+      MONITORAI_V3_DB_WORKER_PASSWORD: ${MONITORAI_V3_DB_WORKER_PASSWORD:?Set a dedicated V3 worker password}
+    networks:
+      - database
+    volumes:
+      - database-data:/var/lib/postgresql/data
+      - ./deploy/postgres/init-dev.sql:/docker-entrypoint-initdb.d/10-init-monitorai-v3.sql:ro
+    healthcheck:
+      # The transient init server listens only on the Unix socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "monitorai_v3_bootstrap", "-d", "monitorai_v3_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *app
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["alembic", "-c", "alembic.ini", "upgrade", "head"]
+    environment:
+      MONITORAI_V3_MIGRATION_DATABASE_URL: postgresql+asyncpg://monitorai_v3_migrator:${MONITORAI_V3_DB_MIGRATOR_PASSWORD:?Set a dedicated V3 migrator password}@db:5432/monitorai_v3_dev
+      MONITORAI_V3_FRONTEND_DIST: ""
+
+  web:
+    <<: *app
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      MONITORAI_V3_DATABASE_URL: postgresql+asyncpg://monitorai_v3_web:${MONITORAI_V3_DB_WEB_PASSWORD:?Set a dedicated V3 web password}@db:5432/monitorai_v3_dev
+      MONITORAI_V3_OIDC_ISSUER: ${MONITORAI_V3_OIDC_ISSUER:-}
+      MONITORAI_V3_OIDC_AUDIENCE: ${MONITORAI_V3_OIDC_AUDIENCE:-}
+      MONITORAI_V3_OIDC_CLIENT_ID: ${MONITORAI_V3_OIDC_CLIENT_ID:-}
+      MONITORAI_V3_REQUIRE_IDENTITY: ${MONITORAI_V3_REQUIRE_IDENTITY:-0}
+      MONITORAI_V3_LOCAL_AUTH: ${MONITORAI_V3_LOCAL_AUTH:-0}
+      MONITORAI_V3_INSECURE_LOCAL_COOKIE: ${MONITORAI_V3_INSECURE_LOCAL_COOKIE:-0}
+      MONITORAI_V3_PUBLIC_ORIGIN: ${MONITORAI_V3_PUBLIC_ORIGIN:-}
+      MONITORAI_V3_ENABLE_CLOUD_MODULE: ${MONITORAI_V3_ENABLE_CLOUD_MODULE:-0}
+    networks:
+      - database
+      - web
+    ports:
+      - "127.0.0.1:18083:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  worker:
+    <<: *app
+    profiles: ["cloud-development"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["python", "-m", "app.worker"]
+    environment:
+      MONITORAI_V3_DATABASE_URL: postgresql+asyncpg://monitorai_v3_worker:${MONITORAI_V3_DB_WORKER_PASSWORD:?Set a dedicated V3 worker password}@db:5432/monitorai_v3_dev
+      MONITORAI_V3_FRONTEND_DIST: ""
+      MONITORAI_V3_AZURE_CREDENTIALS: ${MONITORAI_V3_AZURE_CREDENTIALS:-}
+    networks:
+      - database
+      - worker-egress
+
+networks:
+  database:
+    internal: true
+  web: {}
+  worker-egress: {}
+
+volumes:
+  database-data: {}

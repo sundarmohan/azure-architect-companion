@@ -1,0 +1,58 @@
+name: MonitorAI V3 EC2 release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monitorai-v3-ec2
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/main'
+    name: Verify EC2 target and capacity
+    runs-on: ubuntu-latest
+    environment: Dev
+    timeout-minutes: 5
+    steps:
+      - name: Inspect the existing deployment
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2
+        env:
+          EXPECTED_INSTANCE: ${{ vars.EC2_INSTANCE_ID || secrets.EC2_INSTANCE_ID || secrets.EXPECTED_EC2_INSTANCE_ID }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+          fingerprint: ${{ vars.EC2_SSH_HOST_FINGERPRINT }}
+          envs: EXPECTED_INSTANCE
+          command_timeout: 2m
+          script: |
+            set -eu
+            test -n "${EXPECTED_INSTANCE:-}"
+            token=$(curl --noproxy '*' -fsS --max-time 5 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 30' http://169.254.169.254/latest/api/token)
+            instance=$(curl --noproxy '*' -fsS --max-time 5 -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/instance-id)
+            unset token
+            test "$instance" = "$EXPECTED_INSTANCE"
+            test -z "${DOCKER_HOST:-}"
+            endpoint=$(docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}')
+            case "$endpoint" in unix:///*) ;; *) exit 1 ;; esac
+            echo 'EC2 identity and local Docker context verified.'
+            awk '/^PRETTY_NAME=/{print}' /etc/os-release
+            uname -m
+            nproc
+            awk '/^(MemTotal|MemAvailable):/{print}' /proc/meminfo
+            df -hP -- "$PWD" "$(docker info --format '{{.DockerRootDir}}')"
+            docker compose version
+            old_app=$(docker ps -q --filter label=com.docker.compose.project=monitorai-v22 --filter label=com.docker.compose.service=app)
+            if [ -n "$old_app" ]; then
+              echo 'V2.2 app is running.'
+              docker port "$old_app"
+            fi
+            if [ -z "$(ss -H -ltn 'sport = :18083')" ]; then
+              echo 'Candidate V3 port 18083 is available.'
+            else
+              echo 'Candidate V3 port 18083 is occupied.'
+            fi

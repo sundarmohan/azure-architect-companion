@@ -1,0 +1,17 @@
+\set ON_ERROR_STOP on
+\getenv migrator_password MONITORAI_V3_DB_MIGRATOR_PASSWORD
+\getenv web_password MONITORAI_V3_DB_WEB_PASSWORD
+\getenv worker_password MONITORAI_V3_DB_WORKER_PASSWORD
+\getenv database_name POSTGRES_DB
+
+BEGIN;
+CREATE ROLE monitorai_v3_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD :'migrator_password';
+CREATE ROLE monitorai_v3_web LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD :'web_password';
+CREATE ROLE monitorai_v3_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD :'worker_password';
+
+ALTER DATABASE :"database_name" OWNER TO monitorai_v3_migrator;
+REVOKE ALL ON DATABASE :"database_name" FROM PUBLIC;
+GRANT CONNECT ON DATABASE :"database_name" TO monitorai_v3_web, monitorai_v3_worker;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO monitorai_v3_web, monitorai_v3_worker;
+COMMIT;
