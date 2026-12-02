@@ -1,0 +1,92 @@
+name: monitorai-v3-phase1
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app: &app
+  image: ${MONITORAI_V3_IMAGE:?Set the verified V3 application image digest}
+  init: true
+  read_only: true
+  tmpfs: ["/tmp:rw,nosuid,nodev,size=16m"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  pids_limit: 128
+  logging: *logging
+  networks: [database]
+
+services:
+  db:
+    image: ${MONITORAI_V3_POSTGRES_IMAGE:?Set the approved PostgreSQL 16 image digest}
+    restart: unless-stopped
+    mem_limit: 768m
+    cpus: 1.0
+    shm_size: 128m
+    pids_limit: 128
+    logging: *logging
+    environment:
+      POSTGRES_DB: monitorai_v3_phase1
+      POSTGRES_USER: monitorai_v3_bootstrap
+      POSTGRES_PASSWORD: ${MONITORAI_V3_DB_ADMIN_PASSWORD:?Set a V3 bootstrap password}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      MONITORAI_V3_DB_MIGRATOR_PASSWORD: ${MONITORAI_V3_DB_MIGRATOR_PASSWORD:?Set a V3 migration password}
+      MONITORAI_V3_DB_WEB_PASSWORD: ${MONITORAI_V3_DB_WEB_PASSWORD:?Set a V3 web password}
+      MONITORAI_V3_DB_WORKER_PASSWORD: ${MONITORAI_V3_DB_WORKER_PASSWORD:?Set a V3 reserved worker password}
+    networks: [database]
+    volumes:
+      - database-data:/var/lib/postgresql/data
+      - ./deploy/postgres/init-dev.sql:/docker-entrypoint-initdb.d/10-init-monitorai-v3.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "monitorai_v3_bootstrap", "-d", "monitorai_v3_phase1"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
+
+  migrate:
+    <<: *app
+    mem_limit: 256m
+    cpus: 0.5
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["alembic", "-c", "alembic.ini", "upgrade", "head"]
+    environment:
+      MONITORAI_V3_MIGRATION_DATABASE_URL: postgresql+asyncpg://monitorai_v3_migrator:${MONITORAI_V3_DB_MIGRATOR_PASSWORD:?Set a V3 migration password}@db:5432/monitorai_v3_phase1
+      MONITORAI_V3_FRONTEND_DIST: ""
+
+  web:
+    <<: *app
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1.0
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      MONITORAI_V3_DATABASE_URL: postgresql+asyncpg://monitorai_v3_web:${MONITORAI_V3_DB_WEB_PASSWORD:?Set a V3 web password}@db:5432/monitorai_v3_phase1
+      MONITORAI_V3_LOCAL_AUTH: "1"
+      MONITORAI_V3_REQUIRE_IDENTITY: "1"
+      MONITORAI_V3_INSECURE_LOCAL_COOKIE: "0"
+      MONITORAI_V3_ENABLE_CLOUD_MODULE: "0"
+      MONITORAI_V3_PUBLIC_ORIGIN: ${MONITORAI_V3_PUBLIC_ORIGIN:?Set the dedicated V3 HTTPS origin}
+    networks: [database, web]
+    ports:
+      - target: 8080
+        published: "${MONITORAI_V3_LOOPBACK_PORT:?Choose an unused high port after the EC2 inspection}"
+        host_ip: "127.0.0.1"
+        protocol: tcp
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+networks:
+  database:
+    internal: true
+  web: {}
+
+volumes:
+  database-data: {}

@@ -1,0 +1,118 @@
+name: MonitorAI V3 Phase 1 CI
+
+on:
+  pull_request:
+    paths:
+      - "monitorai-v3/**"
+      - ".github/workflows/monitorai-v3-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "monitorai-v3/**"
+      - ".github/workflows/monitorai-v3-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-bookworm
+        env:
+          POSTGRES_DB: monitorai_v3_test
+          POSTGRES_USER: monitorai_v3_bootstrap
+          POSTGRES_PASSWORD: test-bootstrap-disposable
+          MONITORAI_V3_DB_MIGRATOR_PASSWORD: test-migrator-disposable
+          MONITORAI_V3_DB_WEB_PASSWORD: test-web-disposable
+          MONITORAI_V3_DB_WORKER_PASSWORD: test-worker-disposable
+        ports: ["5432/tcp"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U monitorai_v3_bootstrap -d monitorai_v3_test"
+          --health-interval 3s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: monitorai-v3/frontend/package-lock.json
+      - name: Verify the frontend
+        working-directory: monitorai-v3/frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Initialize dedicated test roles
+        env:
+          TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$TEST_POSTGRES_CONTAINER" psql -U monitorai_v3_bootstrap -d monitorai_v3_test < monitorai-v3/deploy/postgres/init-dev.sql
+      - name: Verify the V3 schema and API
+        working-directory: monitorai-v3/backend
+        env:
+          MONITORAI_V3_MIGRATION_DATABASE_URL: postgresql+asyncpg://monitorai_v3_migrator:test-migrator-disposable@127.0.0.1:${{ job.services.postgres.ports[5432] }}/monitorai_v3_test
+          MONITORAI_V3_TEST_DATABASE_URL: postgresql+asyncpg://monitorai_v3_migrator:test-migrator-disposable@127.0.0.1:${{ job.services.postgres.ports[5432] }}/monitorai_v3_test
+          MONITORAI_V3_TEST_WEB_DATABASE_URL: postgresql+asyncpg://monitorai_v3_web:test-web-disposable@127.0.0.1:${{ job.services.postgres.ports[5432] }}/monitorai_v3_test
+          MONITORAI_V3_TEST_WORKER_DATABASE_URL: postgresql+asyncpg://monitorai_v3_worker:test-worker-disposable@127.0.0.1:${{ job.services.postgres.ports[5432] }}/monitorai_v3_test
+        run: |
+          python -m pip install -e '.[test]'
+          python -m alembic upgrade head
+          python -m alembic downgrade base
+          python -m alembic upgrade head
+          python -m pytest -q
+
+  image-and-container:
+    runs-on: ubuntu-latest
+    needs: tests
+    env:
+      MONITORAI_V3_IMAGE: monitorai-v3:phase1-ci
+      MONITORAI_V3_POSTGRES_IMAGE: postgres:16-bookworm
+      MONITORAI_V3_LOOPBACK_PORT: "18083"
+      MONITORAI_V3_PUBLIC_ORIGIN: https://monitorai-v3.example.test
+    defaults:
+      run:
+        working-directory: monitorai-v3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate disposable stack credentials
+        run: |
+          for role in ADMIN MIGRATOR WEB WORKER; do
+            password="$(openssl rand -hex 32)"
+            echo "::add-mask::$password"
+            printf 'MONITORAI_V3_DB_%s_PASSWORD=%s\n' "$role" "$password" >> "$GITHUB_ENV"
+          done
+      - name: Verify deployment packaging
+        run: |
+          bash -n deploy/ec2-preflight.sh
+          docker compose --project-name monitorai-v3-ci --file compose.phase1.yml config --quiet
+          docker build --tag "$MONITORAI_V3_IMAGE" .
+      - name: Verify isolated containers
+        run: |
+          docker compose --project-name monitorai-v3-ci --file compose.phase1.yml up --detach --wait --wait-timeout 180
+          curl --fail --silent --show-error http://127.0.0.1:18083/health/live
+          curl --fail --silent --show-error http://127.0.0.1:18083/health/ready
+          curl --fail --silent --show-error http://127.0.0.1:18083/ | grep -q '<title>MonitorAI V3'
+      - name: Verify administrator provisioning and database restart recovery
+        run: |
+          phase1() {
+            docker compose --project-name monitorai-v3-ci --file compose.phase1.yml "$@"
+          }
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          printf '%s\n' "$password" | phase1 run --rm -T migrate python -m app.bootstrap \
+            --tenant-slug ci-workspace --tenant-name 'CI workspace' --username ci-admin --password-stdin
+          phase1 restart db web
+          curl --fail --silent --show-error --retry 12 --retry-delay 2 --retry-connrefused \
+            http://127.0.0.1:18083/health/ready
+          count="$(phase1 exec -T db psql -U monitorai_v3_bootstrap -d monitorai_v3_phase1 -Atc \
+            "SELECT count(*) FROM public.local_account WHERE username = 'ci-admin'")"
+          test "$count" = 1
+      - name: Remove the disposable CI stack
+        if: always()
+        run: docker compose --project-name monitorai-v3-ci --file compose.phase1.yml down --volumes
