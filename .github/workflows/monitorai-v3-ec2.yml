@@ -2,6 +2,13 @@ name: MonitorAI V3 EC2 release
 
 on:
   workflow_dispatch:
+    inputs:
+      operation:
+        description: Verify the host or stage V3 on loopback
+        type: choice
+        options: [preflight, stage]
+        default: preflight
+        required: true
 
 permissions:
   contents: read
@@ -56,3 +63,96 @@ jobs:
             else
               echo 'Candidate V3 port 18083 is occupied.'
             fi
+
+  verify:
+    if: inputs.operation == 'stage'
+    needs: preflight
+    uses: ./.github/workflows/monitorai-v3-ci.yml
+
+  image:
+    if: inputs.operation == 'stage'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      app: ${{ steps.publish.outputs.app }}
+      postgres: ${{ steps.publish.outputs.postgres }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish the verified V3 source revision
+        id: publish
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo=ghcr.io/sundarmohan/azure-architect-companion/monitorai-v3
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+          docker buildx build --platform linux/amd64 --tag "$repo:$GITHUB_SHA" --push \
+            --metadata-file "$RUNNER_TEMP/monitorai-v3-image.json" monitorai-v3
+          digest=$(jq -re '."containerimage.digest"' "$RUNNER_TEMP/monitorai-v3-image.json")
+          docker pull --platform linux/amd64 postgres:16-bookworm
+          pg=$(docker image inspect postgres:16-bookworm --format '{{index .RepoDigests 0}}')
+          printf 'app=%s@%s\npostgres=%s\n' "$repo" "$digest" "$pg" >> "$GITHUB_OUTPUT"
+
+  stage:
+    if: inputs.operation == 'stage'
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: Dev
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Verify V2.2 HTTPS before staging
+        env:
+          V2_ORIGIN: ${{ vars.MONITORAI_PUBLIC_URL }}
+        run: curl --fail --silent --show-error --max-time 12 "${V2_ORIGIN%/}/health" >/dev/null
+      - name: Install the isolated V3 project
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2
+        env:
+          EXPECTED_INSTANCE: ${{ vars.EC2_INSTANCE_ID || secrets.EC2_INSTANCE_ID || secrets.EXPECTED_EC2_INSTANCE_ID }}
+          V3_REGISTRY_IMAGE: ${{ needs.image.outputs.app }}
+          V3_POSTGRES_IMAGE: ${{ needs.image.outputs.postgres }}
+          V3_PUBLIC_ORIGIN: ${{ vars.MONITORAI_V3_PUBLIC_ORIGIN || 'https://monitorai-v3.invalid' }}
+          V3_REGISTRY_USER: ${{ github.actor }}
+          V3_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          V3_RELEASE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          V3_COMMIT: ${{ github.sha }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+          fingerprint: ${{ vars.EC2_SSH_HOST_FINGERPRINT }}
+          envs: EXPECTED_INSTANCE,V3_REGISTRY_IMAGE,V3_POSTGRES_IMAGE,V3_PUBLIC_ORIGIN,V3_REGISTRY_USER,V3_REGISTRY_TOKEN,V3_RELEASE_ID,V3_COMMIT
+          command_timeout: 8m
+          script: |
+            set -eu
+            umask 077
+            token=$(curl --noproxy '*' -fsS --max-time 5 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 30' http://169.254.169.254/latest/api/token)
+            instance=$(curl --noproxy '*' -fsS --max-time 5 -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/instance-id)
+            unset token
+            test "$instance" = "${EXPECTED_INSTANCE:?}"
+            printf '%s\n' "$V3_RELEASE_ID" | grep -Eq '^[0-9]+-[0-9]+$'
+            printf '%s\n' "$V3_COMMIT" | grep -Eq '^[0-9a-f]{40}$'
+            root="$HOME/monitorai-v3"
+            test ! -L "$root"
+            test ! -L "$root/releases"
+            mkdir -p -- "$root/releases"
+            release="$root/releases/$V3_RELEASE_ID"
+            mkdir -- "$release"
+            cd -- "$release"
+            mkdir -p deploy/postgres
+            base="https://raw.githubusercontent.com/sundarmohan/azure-architect-companion/$V3_COMMIT/monitorai-v3"
+            for file in compose.phase1.yml deploy/postgres/init-dev.sql deploy/stage-ec2.sh; do
+              curl --proto '=https' -fsS --max-time 30 "$base/$file" -o "$file"
+            done
+            bash deploy/stage-ec2.sh
+      - name: Verify V2.2 HTTPS after staging
+        if: always()
+        env:
+          V2_ORIGIN: ${{ vars.MONITORAI_PUBLIC_URL }}
+        run: curl --fail --silent --show-error --max-time 12 "${V2_ORIGIN%/}/health" >/dev/null
