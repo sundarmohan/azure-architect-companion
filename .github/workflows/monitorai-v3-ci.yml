@@ -109,7 +109,8 @@ jobs:
           printf '%s\n' "$password" | phase1 run --rm -T migrate python -m app.bootstrap \
             --tenant-slug ci-workspace --tenant-name 'CI workspace' --username ci-admin --password-stdin
           phase1 restart db web
-          curl --fail --silent --show-error --retry 12 --retry-delay 2 --retry-connrefused \
+          curl --fail --silent --show-error --max-time 5 \
+            --retry 15 --retry-delay 2 --retry-max-time 45 --retry-all-errors \
             http://127.0.0.1:18083/health/ready
           count="$(phase1 exec -T db psql -U monitorai_v3_bootstrap -d monitorai_v3_phase1 -Atc \
             "SELECT count(*) FROM public.local_account WHERE username = 'ci-admin'")"
