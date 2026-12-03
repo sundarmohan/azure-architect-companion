@@ -6,6 +6,7 @@ umask 077
 [[ "${V3_REGISTRY_IMAGE:?}" =~ ^ghcr\.io/sundarmohan/azure-architect-companion/monitorai-v3@sha256:[0-9a-f]{64}$ ]]
 [[ "${V3_POSTGRES_IMAGE:?}" =~ ^(docker\.io/library/)?postgres@sha256:[0-9a-f]{64}$ ]]
 [[ "${V3_PUBLIC_ORIGIN:?}" =~ ^https://[a-zA-Z0-9.-]+(:[0-9]{2,5})?$ ]]
+[[ "${V3_RECOVER_INIT:-0}" =~ ^[01]$ ]]
 root="$HOME/monitorai-v3"
 release="$root/releases/$V3_RELEASE_ID"
 [[ "$(pwd -P)" == "$release" && ! -L "$root" && ! -L "$root/releases" ]]
@@ -32,7 +33,9 @@ old_before=$(old_services)
 # Preserve the verified V2.2 baseline and only use the separate V3 port.
 curl -fsS --max-time 5 http://127.0.0.1:8003/health >/dev/null
 [[ -z "$(ss -H -ltn "sport = :$port")" ]]
-[[ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]]
+if [[ "${V3_RECOVER_INIT:-0}" == 0 ]]; then
+  [[ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]]
+fi
 [[ "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -ge 1800000 ]]
 [[ "$(df -Pk "$root" "$(docker info --format '{{.DockerRootDir}}')" | awk 'NR > 1 && $4 < 4194304 {bad=1} END {print bad+0}')" == 0 ]]
 
@@ -73,6 +76,35 @@ printf '%s\n' "${V3_REGISTRY_TOKEN:?}" | docker login ghcr.io -u "${V3_REGISTRY_
 unset V3_REGISTRY_TOKEN
 compose config --quiet
 compose pull
+
+if [[ "${V3_RECOVER_INIT:-0}" == 1 ]]; then
+  # Recover only the confirmed failed first initialization. Leave the database
+  # volume and its private credentials in place.
+  service_id() {
+    local id
+    id=$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$1")
+    [[ "$id" =~ ^[0-9a-f]{12,64}$ ]] || return 1
+    printf '%s\n' "$id"
+  }
+  db_id=$(service_id db)
+  migrate_id=$(service_id migrate)
+  web_id=$(service_id web)
+  [[ "$(docker inspect --format '{{.State.Status}}' "$db_id")" == running ]]
+  [[ "$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$migrate_id")" == 'exited 1' ]]
+  [[ "$(docker inspect --format '{{.State.Status}}' "$web_id")" == created ]]
+  [[ "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$db_id")" == "${project}_database-data" ]]
+  db_log=$(docker logs --tail 150 "$db_id" 2>&1)
+  case "$db_log" in *10-init-monitorai-v3.sql*'Permission denied'*) ;; *) exit 1 ;; esac
+  unset db_log
+  pg_init() {
+    docker exec -i "$db_id" psql -X -v ON_ERROR_STOP=1 -U monitorai_v3_bootstrap -d monitorai_v3_phase1 "$@"
+  }
+  [[ "$(pg_init -Atc "SELECT count(*) FROM pg_tables WHERE schemaname = 'public';")" == 0 ]]
+  [[ "$(pg_init -Atc "SELECT count(*) FROM pg_roles WHERE rolname IN ('monitorai_v3_migrator','monitorai_v3_web','monitorai_v3_worker');")" == 0 ]]
+  pg_init < deploy/postgres/init-dev.sql
+  echo 'Recovered role initialization on the empty V3 database.'
+fi
+
 compose up --detach --wait --wait-timeout 180
 
 endpoint="http://127.0.0.1:$port"
