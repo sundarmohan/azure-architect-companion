@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Verify the host or stage V3 on loopback
+        description: Verify the host, stage V3, or recover the failed initial V3 database setup
         type: choice
-        options: [preflight, stage]
+        options: [preflight, stage, recover-init]
         default: preflight
         required: true
 
@@ -78,12 +78,12 @@ jobs:
             done
 
   verify:
-    if: inputs.operation == 'stage'
+    if: inputs.operation == 'stage' || inputs.operation == 'recover-init'
     needs: preflight
     uses: ./.github/workflows/monitorai-v3-ci.yml
 
   image:
-    if: inputs.operation == 'stage'
+    if: inputs.operation == 'stage' || inputs.operation == 'recover-init'
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -111,7 +111,7 @@ jobs:
           printf 'app=%s@%s\npostgres=%s\n' "$repo" "$digest" "$pg" >> "$GITHUB_OUTPUT"
 
   stage:
-    if: inputs.operation == 'stage'
+    if: inputs.operation == 'stage' || inputs.operation == 'recover-init'
     needs: image
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -135,12 +135,13 @@ jobs:
           V3_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           V3_RELEASE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           V3_COMMIT: ${{ github.sha }}
+          V3_RECOVER_INIT: ${{ inputs.operation == 'recover-init' && '1' || '0' }}
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
           fingerprint: ${{ vars.EC2_SSH_HOST_FINGERPRINT }}
-          envs: EXPECTED_INSTANCE,V3_REGISTRY_IMAGE,V3_POSTGRES_IMAGE,V3_PUBLIC_ORIGIN,V3_REGISTRY_USER,V3_REGISTRY_TOKEN,V3_RELEASE_ID,V3_COMMIT
+          envs: EXPECTED_INSTANCE,V3_REGISTRY_IMAGE,V3_POSTGRES_IMAGE,V3_PUBLIC_ORIGIN,V3_REGISTRY_USER,V3_REGISTRY_TOKEN,V3_RELEASE_ID,V3_COMMIT,V3_RECOVER_INIT
           command_timeout: 8m
           script: |
             set -eu
@@ -163,6 +164,7 @@ jobs:
             for file in compose.phase1.yml deploy/postgres/init-dev.sql deploy/stage-ec2.sh; do
               curl --proto '=https' -fsS --max-time 30 "$base/$file" -o "$file"
             done
+            chmod 0644 deploy/postgres/init-dev.sql
             bash deploy/stage-ec2.sh
       - name: Verify V2.2 HTTPS after staging
         if: always()
