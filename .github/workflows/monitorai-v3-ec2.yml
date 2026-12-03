@@ -63,6 +63,19 @@ jobs:
             else
               echo 'Candidate V3 port 18083 is occupied.'
             fi
+            for service in db migrate web; do
+              id=$(docker ps -aq --filter label=com.docker.compose.project=monitorai-v3-phase1 --filter "label=com.docker.compose.service=$service")
+              if [ -n "$id" ]; then
+                printf 'V3 %s: ' "$service"
+                docker inspect --format '{{.State.Status}} (exit {{.State.ExitCode}})' "$id"
+                log=$(docker logs --tail 150 "$id" 2>&1)
+                case "$log" in *10-init-monitorai-v3.sql*'Permission denied'*) echo 'V3 init SQL unreadable by PostgreSQL.' ;; esac
+                case "$log" in *InvalidPasswordError*|*InvalidAuthorizationSpecificationError*) echo 'V3 migration role login failed.' ;; esac
+                case "$log" in *permission*denied*schema*) echo 'V3 migration schema permission failed.' ;; esac
+                case "$log" in *ConnectionRefusedError*) echo 'V3 migration could not connect to PostgreSQL.' ;; esac
+                case "$log" in *Traceback*) echo 'V3 service logged an exception.' ;; esac
+              fi
+            done
 
   verify:
     if: inputs.operation == 'stage'
